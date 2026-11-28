@@ -179,13 +179,14 @@ export default function DeliveryDashboard() {
     setOtpError('');
 
     try {
+      const partnerId = partner?.id || null;
       const res = await fetch('/api/delivery/verify-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           orderId: verifyingOrder.id,
           enteredOtp: enteredOtp.trim(),
-          partnerId: partnerProfile?.id,
+          partnerId,
         }),
       });
 
@@ -196,6 +197,7 @@ export default function DeliveryDashboard() {
         return;
       }
 
+      triggerNotification(`Order #${verifyingOrder.id} verified and delivered successfully!`);
       setVerifyingOrder(null);
       setEnteredOtp('');
       setOtpError('');

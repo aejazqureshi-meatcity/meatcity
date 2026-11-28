@@ -86,10 +86,11 @@ export async function POST(request: Request) {
         .eq('id', order.id);
     }
 
-    const cleanEntered = String(enteredOtp).trim();
+    const cleanEntered = String(enteredOtp).replace(/\s+/g, '').trim();
+    const cleanExpected = expectedOtp.replace(/\s+/g, '').trim();
 
     // 6. Verify OTP
-    if (cleanEntered !== expectedOtp) {
+    if (cleanEntered !== cleanExpected) {
       const nextAttempts = (meta.attempts || 0) + 1;
       const isLocked = nextAttempts >= 5;
       const remainingAttempts = Math.max(0, 5 - nextAttempts);
