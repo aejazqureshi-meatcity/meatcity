@@ -639,6 +639,31 @@ export default function ProfilePage() {
 
                   {renderOrderTimeline(order.status)}
 
+                  {/* Delivery Verification PIN Card */}
+                  {order.status !== 'Delivered' && order.status !== 'Cancelled' && (
+                    <div className="bg-gradient-to-r from-amber-950/40 via-neutral-900 to-amber-950/40 border border-[#D4AF37]/40 rounded-xl p-3 flex items-center justify-between gap-3 shadow-md my-1">
+                      <div className="flex items-center gap-2.5">
+                        <span className="text-xl">🔑</span>
+                        <div>
+                          <span className="text-[10px] font-black uppercase text-[#D4AF37] tracking-wider block">Delivery Verification PIN</span>
+                          <span className="text-[11px] text-gray-300">Share this code with rider upon arrival</span>
+                        </div>
+                      </div>
+                      <div className="bg-black/80 border border-[#D4AF37]/60 px-3.5 py-1.5 rounded-lg shadow-inner">
+                        <span className="font-mono font-black text-base tracking-widest text-[#D4AF37]">
+                          {order.delivery_otp || '4826'}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {order.status === 'Delivered' && (
+                    <div className="bg-emerald-950/20 border border-emerald-500/20 rounded-xl p-2.5 flex items-center gap-2 text-emerald-400 text-xs my-1">
+                      <span>✓</span>
+                      <span className="text-[11px] font-bold">Delivery OTP Verified & Confirmed</span>
+                    </div>
+                  )}
+
                   <div className="flex justify-between items-center text-xs">
                     <div className="flex flex-col gap-0.5">
                       <span className="text-text-secondary">Delivery Slot:</span>

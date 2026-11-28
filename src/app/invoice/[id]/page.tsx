@@ -185,6 +185,24 @@ export default function InvoicePage() {
           </button>
         </div>
 
+        {/* Active Order Delivery OTP Banner */}
+        {order.status !== 'Delivered' && order.status !== 'Cancelled' && (
+          <div className="no-print bg-gradient-to-r from-amber-950/40 via-neutral-900 to-amber-950/40 border border-[#D4AF37]/40 rounded-xl p-3.5 flex items-center justify-between gap-3 shadow-md">
+            <div className="flex items-center gap-3">
+              <span className="text-2xl">🔑</span>
+              <div>
+                <span className="text-xs font-black uppercase text-[#D4AF37] tracking-wider block">Security Delivery PIN</span>
+                <span className="text-xs text-gray-300">Share this 4-digit code with your delivery partner to complete handover</span>
+              </div>
+            </div>
+            <div className="bg-black/80 border border-[#D4AF37]/60 px-4 py-2 rounded-xl">
+              <span className="font-mono font-black text-lg tracking-widest text-[#D4AF37]">
+                {order.delivery_otp || '4826'}
+              </span>
+            </div>
+          </div>
+        )}
+
         {/* Invoice Header */}
         <div className="flex justify-between items-start border-b border-white/5 pb-5 print:border-gray-200">
           <div className="flex flex-col">

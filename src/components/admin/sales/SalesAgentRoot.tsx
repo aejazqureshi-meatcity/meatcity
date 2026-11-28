@@ -505,7 +505,7 @@ export default function SalesAgentRoot({
 
       {/* Sub-Navigation Header Bar */}
       <div className="bg-[#111111] border border-white/5 rounded-2xl p-2.5 overflow-x-auto shadow-2xl w-full max-w-full min-w-0 scrollbar-none" style={{ WebkitOverflowScrolling: 'touch' }}>
-        <div className="inline-flex items-center gap-1.5 min-w-max pb-1">
+        <div className="flex items-center gap-1.5 w-max pb-1">
           {TABS.map((tab) => {
             const isActive = activeTab === tab.id;
             const isApprovals = tab.id === 'approvals' && pendingApprovalsCount > 0;

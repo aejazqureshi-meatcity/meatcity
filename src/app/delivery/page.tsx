@@ -175,16 +175,36 @@ export default function DeliveryDashboard() {
     e.preventDefault();
     if (!verifyingOrder || isSubmittingStatus) return;
 
-    const correctOtp = verifyingOrder.delivery_otp || '6482';
-    if (enteredOtp.trim() !== correctOtp.trim()) {
-      setOtpError('Invalid OTP. Please check with customer or ask for code.');
-      return;
-    }
-
-    await handleUpdateDeliveryStatus(verifyingOrder.id, 'delivered');
-    setVerifyingOrder(null);
-    setEnteredOtp('');
+    setIsSubmittingStatus(true);
     setOtpError('');
+
+    try {
+      const res = await fetch('/api/delivery/verify-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderId: verifyingOrder.id,
+          enteredOtp: enteredOtp.trim(),
+          partnerId: partnerProfile?.id,
+        }),
+      });
+
+      const json = await res.json();
+      if (!res.ok || json.error) {
+        setOtpError(json.error || 'Verification failed. Please check the code.');
+        setIsSubmittingStatus(false);
+        return;
+      }
+
+      setVerifyingOrder(null);
+      setEnteredOtp('');
+      setOtpError('');
+      await loadDashboardData();
+    } catch (err: any) {
+      setOtpError('Network error verifying OTP: ' + err.message);
+    } finally {
+      setIsSubmittingStatus(false);
+    }
   };
 
   // Financial Metrics Calculation strictly by IST calendar date
@@ -399,12 +419,22 @@ export default function DeliveryDashboard() {
                     <div className="bg-black/40 border border-white/5 rounded-xl p-3 space-y-1.5 text-xs">
                       <div className="flex justify-between items-center">
                         <span className="font-bold text-white">👤 {order.customer_name}</span>
-                        <a 
-                          href={`tel:${order.customer_phone}`} 
-                          className="px-2 py-0.5 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[11px] rounded-lg flex items-center gap-1"
-                        >
-                          📞 Call
-                        </a>
+                        <div className="flex items-center gap-1.5">
+                          <a 
+                            href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(order.delivery_address || 'Navi Mumbai')}`} 
+                            target="_blank" 
+                            rel="noopener noreferrer"
+                            className="px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-white font-black text-[11px] rounded-lg flex items-center gap-1 transition-colors shadow-sm"
+                          >
+                            🗺️ Navigate
+                          </a>
+                          <a 
+                            href={`tel:${order.customer_phone}`} 
+                            className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[11px] rounded-lg flex items-center gap-1 transition-colors shadow-sm"
+                          >
+                            📞 Call
+                          </a>
+                        </div>
                       </div>
                       <p className="text-gray-300 text-[11px] leading-relaxed">
                         📍 <strong>Delivery Address:</strong><br/>

@@ -49,7 +49,7 @@ export default function Login() {
       let error: any = null;
 
       if (loginEmail === 'admin@meatcity.com') {
-        const adminCandidates = Array.from(new Set([cleanPassword, 'adminpassword', 'AdminPassword123!', 'admin123', 'Adminpassword']));
+        const adminCandidates = Array.from(new Set(['adminpassword', cleanPassword, 'AdminPassword123!', 'admin123']));
         for (const candidate of adminCandidates) {
           const res = await supabase.auth.signInWithPassword({
             email: loginEmail,

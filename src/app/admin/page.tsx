@@ -1597,7 +1597,7 @@ export default function AdminDashboard() {
               </svg>
             </button>
             <div className="admin-header-title-block" style={{ minWidth: 0, flex: 1, maxWidth: '100%' }}>
-               <h1 className="text-xs sm:text-base md:text-xl font-black text-white leading-snug break-words">
+               <h1 className="text-sm sm:text-base md:text-xl font-black text-white leading-snug break-words whitespace-normal">
                 {activeTab === 'dashboard' && 'Welcome, Admin Dashboard'}
                 {activeTab === 'daily-rates' && 'B2B Daily Paper Rate Manager'}
                 {activeTab === 'ai-sales' && 'MeatCity AI Sales Agent & B2B Growth Engine'}
@@ -1616,7 +1616,7 @@ export default function AdminDashboard() {
                 {activeTab === 'coupons' && 'Promotions & Discount Coupons'}
                 {activeTab === 'reviews' && 'Customer Product Reviews Moderation'}
               </h1>
-              <p className="text-[10px] sm:text-xs text-neutral-400 mt-0.5 leading-normal break-words line-clamp-3 sm:line-clamp-none">
+              <p className="text-[11px] sm:text-xs text-neutral-400 mt-1 leading-normal break-words whitespace-normal">
                 {activeTab === 'dashboard' && 'Visual overview of Meat City Turbhe sales performance.'}
                 {activeTab === 'daily-rates' && 'Central chicken wholesale paper rate engine. Enter today’s rate to automatically calculate and publish B2B prices.'}
                 {activeTab === 'ai-sales' && 'Discover Navi Mumbai food businesses, draft grounded wholesale proposals, and manage customer approvals.'}

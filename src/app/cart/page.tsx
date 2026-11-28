@@ -879,7 +879,9 @@ export default function CartPage() {
     const orderId = 'ORD-' + Math.floor(100000 + Math.random() * 900000);
     const activeRole = freshProfile?.user_type || freshUser.user_metadata?.user_type || userRole;
 
+    const deliveryOtp = String(Math.floor(1000 + Math.random() * 9000));
     const orderPayload = {
+      delivery_otp: deliveryOtp,
       id: orderId,
       order_id: orderId,
       user_id: freshUser.id,
@@ -940,6 +942,7 @@ export default function CartPage() {
       status: orderPayload.status,
       items: orderPayload.items,
       delivery_slot: orderPayload.delivery_slot,
+      delivery_otp: orderPayload.delivery_otp,
       coupon_code: orderPayload.coupon_code,
       coupon_discount: orderPayload.coupon_discount,
       points_earned: orderPayload.points_earned,
@@ -975,7 +978,8 @@ export default function CartPage() {
         payment_ref: dbOrderPayload.payment_ref,
         status: dbOrderPayload.status,
         items: dbOrderPayload.items,
-        delivery_slot: dbOrderPayload.delivery_slot
+        delivery_slot: dbOrderPayload.delivery_slot,
+        delivery_otp: dbOrderPayload.delivery_otp
       };
       const retryResult = await supabase.from('orders').insert(corePayload);
       error = retryResult.error;

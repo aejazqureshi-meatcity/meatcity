@@ -104,7 +104,9 @@ export async function POST(request: Request) {
       };
 
       // Filter database payload to avoid PostgREST column schema mismatch errors
+      const generatedDeliveryOtp = String(Math.floor(1000 + Math.random() * 9000));
       const dbOrderPayload = {
+        delivery_otp: generatedDeliveryOtp,
         id: secureOrderPayload.id,
         user_id: secureOrderPayload.user_id,
         customer_name: secureOrderPayload.customer_name,
@@ -157,7 +159,8 @@ export async function POST(request: Request) {
           payment_ref: dbOrderPayload.payment_ref,
           status: dbOrderPayload.status,
           items: dbOrderPayload.items,
-          delivery_slot: dbOrderPayload.delivery_slot
+          delivery_slot: dbOrderPayload.delivery_slot,
+          delivery_otp: dbOrderPayload.delivery_otp
         };
         const retryResult = await supabase.from('orders').insert(corePayload);
         orderError = retryResult.error;
