@@ -80,6 +80,7 @@ export default function Home() {
   const [collectionDate, setCollectionDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [collectionRemarks, setCollectionRemarks] = useState<string>('');
   const [actionSuccessMessage, setActionSuccessMessage] = useState<string>('');
+  const [isSubmittingCollection, setIsSubmittingCollection] = useState(false);
 
   // B2B Portal dynamic UPI states
   const [showUpiModal, setShowUpiModal] = useState(false);
@@ -289,29 +290,42 @@ export default function Home() {
 
   const handlePortalCollectionRequest = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!userProfile || collectionAmount <= 0) return;
+    if (!userProfile || collectionAmount <= 0 || isSubmittingCollection) return;
 
-    const newRequest = {
-      id: 'req-' + Math.floor(100000 + Math.random() * 900000),
-      user_id: userProfile.id,
-      business_name: userProfile.business_name || 'N/A',
-      customer_name: userProfile.full_name || 'N/A',
-      customer_phone: userProfile.phone || 'N/A',
-      amount: Number(collectionAmount),
-      preferred_date: collectionDate,
-      remarks: collectionRemarks,
-      status: 'Pending',
-      created_at: new Date().toISOString()
-    };
+    setIsSubmittingCollection(true);
+    try {
+      const idempotencyKey = `ik-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const res = await fetch('/api/b2b/cash-collection', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          amount: Number(collectionAmount),
+          preferred_date: collectionDate,
+          remarks: collectionRemarks,
+          idempotency_key: idempotencyKey,
+        }),
+      });
 
-    // Insert into mock DB
-    await supabase.from('cash_collection_requests').insert(newRequest);
+      const resData = await res.json();
+      if (!res.ok || resData.error) {
+        alert('Failed to submit cash collection request: ' + (resData.error || 'Server error'));
+        return;
+      }
 
-    setCollectionAmount(0);
-    setCollectionRemarks('');
-    setShowRequestCollectionModal(false);
-    setActionSuccessMessage('✅ Cash collection request submitted. Admin will process it.');
-    setTimeout(() => setActionSuccessMessage(''), 5000);
+      setCollectionAmount(0);
+      setCollectionRemarks('');
+      setShowRequestCollectionModal(false);
+      setActionSuccessMessage(
+        resData.isDuplicatePrevented
+          ? 'ℹ️ A pending cash collection request for this amount is already registered with admin.'
+          : '✅ Cash collection request submitted. Admin will process it.'
+      );
+      setTimeout(() => setActionSuccessMessage(''), 5000);
+    } catch (err: any) {
+      alert('Network error submitting request: ' + err.message);
+    } finally {
+      setIsSubmittingCollection(false);
+    }
   };
 
   // Load user session, products, wishlist, and cart
@@ -868,8 +882,12 @@ export default function Home() {
                   />
                 </div>
 
-                <button type="submit" className="w-full py-3 bg-primary text-white text-xs font-black uppercase rounded-[12px] transition-all duration-200 mt-2 active:scale-95 shadow-lg">
-                  Submit Pickup Request
+                <button 
+                  type="submit" 
+                  disabled={isSubmittingCollection || !collectionAmount || collectionAmount <= 0}
+                  className="w-full py-3 bg-primary text-white text-xs font-black uppercase rounded-[12px] transition-all duration-200 mt-2 active:scale-95 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {isSubmittingCollection ? '⏳ Submitting Request...' : 'Submit Pickup Request'}
                 </button>
               </form>
             </div>

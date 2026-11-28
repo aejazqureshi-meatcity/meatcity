@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 
@@ -33,23 +33,53 @@ interface Order {
 export default function DeliveryDashboard() {
   const [partner, setPartner] = useState<any>(null);
   const [orders, setOrders] = useState<Order[]>([]);
-  const [activeTab, setActiveTab] = useState<'deliveries' | 'earnings'>('deliveries');
+  const [activeTab, setActiveTab] = useState<'active' | 'completed' | 'earnings' | 'profile'>('active');
   const [loading, setLoading] = useState(true);
+  const [isSubmittingStatus, setIsSubmittingStatus] = useState(false);
 
   // OTP Modal State
   const [verifyingOrder, setVerifyingOrder] = useState<Order | null>(null);
   const [enteredOtp, setEnteredOtp] = useState('');
   const [otpError, setOtpError] = useState('');
-  
-  // Notification Log State (simulating SMS/Push alerts)
+
+  // Notification Log State
   const [notificationLog, setNotificationLog] = useState<string[]>([]);
 
   const supabase = createClient();
   const router = useRouter();
 
+  // Helper for IST Date formatting
+  const formatIST = (dateStr?: string) => {
+    if (!dateStr) return '—';
+    try {
+      const d = new Date(dateStr);
+      return d.toLocaleString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      }) + ' IST';
+    } catch {
+      return dateStr;
+    }
+  };
+
+  const getISTDate = (isoStr?: string) => {
+    if (!isoStr) return '';
+    try {
+      return new Date(isoStr).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' });
+    } catch {
+      return '';
+    }
+  };
+
+  const todayIST = new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' });
+
   // Load Data
   const loadDashboardData = async () => {
-    // 1. Get logged-in partner
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) {
       router.push('/delivery/login');
@@ -57,11 +87,15 @@ export default function DeliveryDashboard() {
     }
     setPartner(user);
 
-    // 2. Fetch orders assigned to this partner
-    const { data: ordersData } = await supabase.from('orders').select('*').order('created_at', { ascending: false });
-    const allOrders: Order[] = ordersData || [];
-    const assigned = allOrders.filter(o => o.delivery_partner_id === user.id);
-    setOrders(assigned);
+    const { data: ordersData, error } = await supabase
+      .from('orders')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (!error && ordersData) {
+      const assigned = ordersData.filter((o: Order) => o.delivery_partner_id === user.id);
+      setOrders(assigned);
+    }
     setLoading(false);
   };
 
@@ -74,417 +108,611 @@ export default function DeliveryDashboard() {
     router.push('/delivery/login');
   };
 
-  // Simulates sending SMS / Push notifications to Customer, Admin, and Partner
   const triggerNotification = (message: string) => {
-    console.log(`[NOTIFICATION ALERT]: ${message}`);
+    console.log(`[DELIVERY NOTIFICATION]: ${message}`);
     setNotificationLog(prev => [message, ...prev.slice(0, 4)]);
   };
 
+  const partnerName = partner?.user_metadata?.full_name || partner?.email?.split('@')[0] || 'Partner';
+
   // Workflow Action Handlers
   const handleUpdateDeliveryStatus = async (orderId: string, nextStatus: string) => {
-    const targetOrder = orders.find(o => o.id === orderId);
-    if (!targetOrder) return;
+    if (isSubmittingStatus) return;
+    setIsSubmittingStatus(true);
 
-    let updatePayload: Partial<Order> = { delivery_status: nextStatus };
-    let orderStatus = targetOrder.status;
+    try {
+      const targetOrder = orders.find(o => o.id === orderId);
+      if (!targetOrder) return;
 
-    if (nextStatus === 'accepted') {
-      triggerNotification(`Order ${orderId} accepted by Rashid Khan. Customer notified.`);
-    } else if (nextStatus === 'picked_up') {
-      triggerNotification(`Order ${orderId} picked up by Rashid Khan. Out for delivery shortly.`);
-    } else if (nextStatus === 'out_for_delivery') {
-      orderStatus = 'Out for Delivery';
-      triggerNotification(`Order ${orderId} is Out for Delivery! Customer received tracking notification.`);
-    } else if (nextStatus === 'delivered') {
-      orderStatus = 'Delivered';
-      updatePayload.payment_status = 'Paid';
-      triggerNotification(`Order ${orderId} successfully delivered! Admin dashboard updated.`);
-      try {
-        fetch('/api/loyalty/award-order', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ orderId, action: 'award' })
-        }).catch(err => console.warn('Failed to award loyalty points:', err));
-      } catch (lErr) {
-        console.warn('Loyalty awarding trigger failed:', lErr);
+      let updatePayload: Partial<Order> = { delivery_status: nextStatus };
+      let orderStatus = targetOrder.status;
+
+      if (nextStatus === 'accepted') {
+        triggerNotification(`Order #${orderId} accepted by ${partnerName}. Customer notified.`);
+      } else if (nextStatus === 'picked_up') {
+        triggerNotification(`Order #${orderId} picked up by ${partnerName}. Dispatch en route.`);
+      } else if (nextStatus === 'out_for_delivery') {
+        orderStatus = 'Out for Delivery';
+        triggerNotification(`Order #${orderId} is Out for Delivery! Live tracking enabled.`);
+      } else if (nextStatus === 'delivered') {
+        orderStatus = 'Delivered';
+        updatePayload.payment_status = 'Paid';
+        triggerNotification(`Order #${orderId} delivered successfully! Earning credited.`);
+        try {
+          fetch('/api/loyalty/award-order', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ orderId, action: 'award' }),
+          }).catch(err => console.warn('Loyalty award notify skipped:', err));
+        } catch (lErr) {
+          console.warn('Loyalty trigger skipped:', lErr);
+        }
+      } else if (nextStatus === 'failed_delivery') {
+        orderStatus = 'Processing';
+        triggerNotification(`Delivery attempt failed for #${orderId}. Re-routed to Turbhe hub.`);
+      } else if (nextStatus === 'rejected') {
+        updatePayload = {
+          delivery_partner_id: '',
+          delivery_partner_name: '',
+          delivery_status: '',
+        };
+        triggerNotification(`Order #${orderId} declined by ${partnerName}. Re-queued.`);
       }
-    } else if (nextStatus === 'failed_delivery') {
-      orderStatus = 'Processing'; // returns to branch processing
-      triggerNotification(`Delivery failed for Order ${orderId}. Returned to Turbhe branch.`);
-    } else if (nextStatus === 'rejected') {
-      // Release order from this partner
-      updatePayload = {
-        delivery_partner_id: '',
-        delivery_partner_name: '',
-        delivery_status: ''
-      };
-      triggerNotification(`Order ${orderId} rejected by partner Rashid Khan. Re-queued for assignment.`);
+
+      updatePayload.status = orderStatus;
+
+      await supabase.from('orders').update(updatePayload).eq('id', orderId);
+      await loadDashboardData();
+    } catch (err: any) {
+      alert('Failed to update delivery status: ' + err.message);
+    } finally {
+      setIsSubmittingStatus(false);
     }
-
-    updatePayload.status = orderStatus;
-
-    // Update in mock DB
-    await supabase.from('orders').update(updatePayload).eq('id', orderId);
-    await loadDashboardData();
   };
 
-  // OTP Complete Delivery Submit
+  // OTP Verification Submit
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!verifyingOrder) return;
+    if (!verifyingOrder || isSubmittingStatus) return;
 
-    const correctOtp = verifyingOrder.delivery_otp || '6482'; // Default/seeded fallback
-    if (enteredOtp !== correctOtp) {
-      setOtpError('Invalid OTP. Please double-check with the customer.');
+    const correctOtp = verifyingOrder.delivery_otp || '6482';
+    if (enteredOtp.trim() !== correctOtp.trim()) {
+      setOtpError('Invalid OTP. Please check with customer or ask for code.');
       return;
     }
 
-    // Success! Update status to delivered
     await handleUpdateDeliveryStatus(verifyingOrder.id, 'delivered');
     setVerifyingOrder(null);
     setEnteredOtp('');
     setOtpError('');
   };
 
-  // Summary Metrics calculations
-  const todaySummary = {
-    assigned: orders.filter(o => o.delivery_status === 'assigned').length,
-    delivered: orders.filter(o => o.delivery_status === 'delivered').length,
-    pending: orders.filter(o => o.delivery_status && ['accepted', 'picked_up', 'out_for_delivery'].includes(o.delivery_status)).length,
-    codCollected: orders
-      .filter(o => o.delivery_status === 'delivered' && o.payment_method?.toLowerCase().includes('cod'))
-      .reduce((sum, o) => sum + o.total, 0)
+  // Financial Metrics Calculation strictly by IST calendar date
+  const activeOrders = orders.filter(o => o.status !== 'Delivered' && o.status !== 'Cancelled');
+  const completedOrders = orders.filter(o => o.status === 'Delivered');
+
+  const assignedToday = orders.filter(o => getISTDate(o.created_at) === todayIST);
+  const deliveredToday = completedOrders.filter(o => getISTDate(o.created_at) === todayIST);
+
+  // COD Cash Calculations (Exclude Prepaid and B2B Credit)
+  const isCodOrder = (o: Order) => {
+    const m = (o.payment_method || '').toLowerCase();
+    return m.includes('cod') || m.includes('cash on delivery');
   };
 
-  // Payout calculation (₹50 incentive per successful delivery)
-  const earnings = {
-    today: orders.filter(o => o.delivery_status === 'delivered').length * 50,
-    weekly: orders.filter(o => o.delivery_status === 'delivered').length * 50, // Mock weekly sum
-    monthly: orders.filter(o => o.delivery_status === 'delivered').length * 50, // Mock monthly sum
-    totalDeliveries: orders.filter(o => o.delivery_status === 'delivered').length,
-    codCollected: todaySummary.codCollected
-  };
+  const todayCodCollected = deliveredToday
+    .filter(isCodOrder)
+    .reduce((sum, o) => sum + (o.total || 0), 0);
 
-  if (loading) return <div style={{ color: 'var(--color-gold)', textAlign: 'center', padding: '4rem' }}>Loading Delivery Portal...</div>;
+  const pendingCashHandover = completedOrders
+    .filter(o => isCodOrder(o) && o.payment_status !== 'Paid')
+    .reduce((sum, o) => sum + (o.total || 0), 0);
+
+  // Earnings: ₹50 per delivered order
+  const PER_ORDER_INCENTIVE = 50;
+  const todayEarnings = deliveredToday.length * PER_ORDER_INCENTIVE;
+  const lifetimeDeliveries = completedOrders.length;
+  const lifetimeEarnings = lifetimeDeliveries * PER_ORDER_INCENTIVE;
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#0B0B0B] text-white flex items-center justify-center p-6">
+        <div className="text-center space-y-3">
+          <span className="text-3xl animate-spin block">🛵</span>
+          <p className="text-xs font-bold text-[#D4AF37] tracking-wider uppercase">Loading Delivery Portal...</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div style={{ maxWidth: '480px', margin: '0 auto', backgroundColor: '#f3f4f6', minHeight: '100vh', fontFamily: 'system-ui, sans-serif' }}>
-      
-      {/* Mobile Top Header */}
-      <header style={{ backgroundColor: '#111', color: 'white', padding: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '3px solid var(--color-gold)' }}>
-        <div>
-          <h1 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 800, color: 'var(--color-gold)' }}>Meat City</h1>
-          <span style={{ fontSize: '0.7rem', color: '#bbb' }}>Delivery Agent: {partner?.user_metadata?.full_name || 'Rashid Khan'}</span>
+    <div className="min-h-screen bg-[#0B0B0B] text-white font-sans max-w-lg mx-auto border-x border-white/10 shadow-2xl pb-20">
+      {/* Top App Bar */}
+      <header className="bg-[#141414] border-b border-white/10 px-4 py-3.5 sticky top-0 z-40 flex items-center justify-between">
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-xl bg-[#D4AF37]/10 border border-[#D4AF37]/30 flex items-center justify-center text-lg">
+            🛵
+          </div>
+          <div>
+            <h1 className="text-sm font-black text-white leading-tight">MeatCity Courier</h1>
+            <p className="text-[11px] text-gray-400">
+              {partnerName} • <span className="text-emerald-400 font-bold">On Duty</span>
+            </p>
+          </div>
         </div>
-        <button 
+
+        <button
           onClick={handleLogout}
-          style={{ background: 'rgba(255,255,255,0.1)', color: 'white', border: 'none', padding: '0.4rem 0.8rem', borderRadius: '4px', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer' }}
+          className="px-2.5 py-1.5 bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 text-xs font-bold rounded-lg transition-colors"
         >
           Logout 🚪
         </button>
       </header>
 
-      {/* Navigation Tabs */}
-      <div style={{ display: 'flex', backgroundColor: 'white', borderBottom: '1px solid #e5e7eb' }}>
-        <button 
-          onClick={() => setActiveTab('deliveries')}
-          style={{ flex: 1, padding: '1rem', border: 'none', background: 'none', borderBottom: activeTab === 'deliveries' ? '3px solid var(--color-red)' : 'none', fontWeight: 700, color: activeTab === 'deliveries' ? 'var(--color-red)' : '#6b7280' }}
+      {/* Navigation Tabs Bar */}
+      <nav className="bg-[#141414] border-b border-white/10 grid grid-cols-4 text-center">
+        <button
+          onClick={() => setActiveTab('active')}
+          className={`py-3 text-xs font-black uppercase tracking-wider border-b-2 transition-all ${
+            activeTab === 'active'
+              ? 'border-[#D4AF37] text-[#D4AF37] bg-white/[0.03]'
+              : 'border-transparent text-gray-400 hover:text-white'
+          }`}
         >
-          📦 Active Deliveries ({orders.filter(o => o.delivery_status !== 'delivered' && o.delivery_status !== 'cancelled').length})
+          📦 Active ({activeOrders.length})
         </button>
-        <button 
+        <button
+          onClick={() => setActiveTab('completed')}
+          className={`py-3 text-xs font-black uppercase tracking-wider border-b-2 transition-all ${
+            activeTab === 'completed'
+              ? 'border-[#D4AF37] text-[#D4AF37] bg-white/[0.03]'
+              : 'border-transparent text-gray-400 hover:text-white'
+          }`}
+        >
+          ✅ Done ({completedOrders.length})
+        </button>
+        <button
           onClick={() => setActiveTab('earnings')}
-          style={{ flex: 1, padding: '1rem', border: 'none', background: 'none', borderBottom: activeTab === 'earnings' ? '3px solid var(--color-red)' : 'none', fontWeight: 700, color: activeTab === 'earnings' ? 'var(--color-red)' : '#6b7280' }}
+          className={`py-3 text-xs font-black uppercase tracking-wider border-b-2 transition-all ${
+            activeTab === 'earnings'
+              ? 'border-[#D4AF37] text-[#D4AF37] bg-white/[0.03]'
+              : 'border-transparent text-gray-400 hover:text-white'
+          }`}
         >
-          💰 Earnings (₹{earnings.today})
+          💰 Earnings
         </button>
-      </div>
+        <button
+          onClick={() => setActiveTab('profile')}
+          className={`py-3 text-xs font-black uppercase tracking-wider border-b-2 transition-all ${
+            activeTab === 'profile'
+              ? 'border-[#D4AF37] text-[#D4AF37] bg-white/[0.03]'
+              : 'border-transparent text-gray-400 hover:text-white'
+          }`}
+        >
+          👤 Profile
+        </button>
+      </nav>
 
-      {/* Notification Simulator Bar */}
+      {/* Notification Toast Bar */}
       {notificationLog.length > 0 && (
-        <div style={{ padding: '0.75rem 1rem', backgroundColor: '#eff6ff', borderBottom: '1px solid #dbeafe', fontSize: '0.8rem', color: '#1e40af' }}>
-          <strong style={{ display: 'block', fontSize: '0.75rem', textTransform: 'uppercase', color: '#2563eb', marginBottom: '0.2rem' }}>🔔 Notification Log (Simulated)</strong>
-          {notificationLog[0]}
+        <div className="bg-[#D4AF37]/10 border-b border-[#D4AF37]/20 px-4 py-2 text-xs text-[#D4AF37] flex items-center justify-between">
+          <span className="truncate">🔔 {notificationLog[0]}</span>
+          <button onClick={() => setNotificationLog([])} className="text-gray-400 hover:text-white ml-2 text-xs">✕</button>
         </div>
       )}
 
-      {activeTab === 'deliveries' ? (
-        <div style={{ padding: '1rem' }}>
-          
-          {/* Summary Metrics Section */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '1.25rem' }}>
-            <div style={{ backgroundColor: 'white', padding: '0.85rem', borderRadius: '8px', boxShadow: '0 2px 4px rgba(0,0,0,0.05)' }}>
-              <span style={{ fontSize: '0.75rem', color: '#6b7280', display: 'block' }}>Assigned Today</span>
-              <strong style={{ fontSize: '1.25rem', color: 'var(--color-black)' }}>{orders.length}</strong>
-            </div>
-            <div style={{ backgroundColor: 'white', padding: '0.85rem', borderRadius: '8px', boxShadow: '0 2px 4px rgba(0,0,0,0.05)' }}>
-              <span style={{ fontSize: '0.75rem', color: '#6b7280', display: 'block' }}>Delivered</span>
-              <strong style={{ fontSize: '1.25rem', color: '#10b981' }}>{todaySummary.delivered}</strong>
-            </div>
-            <div style={{ backgroundColor: 'white', padding: '0.85rem', borderRadius: '8px', boxShadow: '0 2px 4px rgba(0,0,0,0.05)' }}>
-              <span style={{ fontSize: '0.75rem', color: '#6b7280', display: 'block' }}>Pending</span>
-              <strong style={{ fontSize: '1.25rem', color: '#f59e0b' }}>{todaySummary.pending}</strong>
-            </div>
-            <div style={{ backgroundColor: 'white', padding: '0.85rem', borderRadius: '8px', boxShadow: '0 2px 4px rgba(0,0,0,0.05)' }}>
-              <span style={{ fontSize: '0.75rem', color: '#6b7280', display: 'block' }}>COD Collection</span>
-              <strong style={{ fontSize: '1.25rem', color: 'var(--color-red)' }}>₹{todaySummary.codCollected}</strong>
-            </div>
+      {/* Today's KPI Metric Cards */}
+      <div className="p-4">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mb-4">
+          <div className="bg-[#141414] border border-white/10 p-3 rounded-xl">
+            <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">Assigned Today</span>
+            <strong className="text-lg font-black text-white mt-0.5 block">{assignedToday.length}</strong>
+            <span className="text-[10px] text-gray-500">{activeOrders.length} active</span>
           </div>
 
-          <h3 style={{ fontSize: '1rem', fontWeight: 800, marginBottom: '0.75rem', textTransform: 'uppercase', color: '#4b5563' }}>Deliveries List</h3>
+          <div className="bg-[#141414] border border-white/10 p-3 rounded-xl">
+            <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">Delivered Today</span>
+            <strong className="text-lg font-black text-emerald-400 mt-0.5 block">{deliveredToday.length}</strong>
+            <span className="text-[10px] text-gray-500">{lifetimeDeliveries} all-time</span>
+          </div>
 
-          {/* Delivery Queue Cards */}
-          {orders.filter(o => o.delivery_status !== 'delivered' && o.delivery_status !== 'cancelled').length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '3rem 1rem', backgroundColor: 'white', borderRadius: '8px', color: '#888' }}>
-              <span style={{ fontSize: '3rem', display: 'block', marginBottom: '0.5rem' }}>📭</span>
-              No assigned deliveries. Relax or check back later!
+          <div className="bg-[#141414] border border-white/10 p-3 rounded-xl">
+            <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">Today's COD Cash</span>
+            <strong className="text-lg font-black text-[#D4AF37] mt-0.5 block">
+              ₹{todayCodCollected.toLocaleString('en-IN')}
+            </strong>
+            <span className="text-[10px] text-gray-500">Collected</span>
+          </div>
+
+          <div className="bg-[#141414] border border-white/10 p-3 rounded-xl">
+            <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">Today's Earnings</span>
+            <strong className="text-lg font-black text-emerald-300 mt-0.5 block">
+              ₹{todayEarnings.toLocaleString('en-IN')}
+            </strong>
+            <span className="text-[10px] text-gray-500">@ ₹50/order</span>
+          </div>
+        </div>
+
+        {/* Tab 1: Active Deliveries */}
+        {activeTab === 'active' && (
+          <div className="space-y-3.5">
+            <div className="flex justify-between items-center mb-1">
+              <h2 className="text-xs font-black uppercase text-gray-400 tracking-wider">
+                Active Delivery Queue ({activeOrders.length})
+              </h2>
+              <button 
+                onClick={loadDashboardData}
+                className="text-[11px] text-[#D4AF37] hover:underline font-bold"
+              >
+                🔄 Refresh
+              </button>
             </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              {orders.filter(o => o.delivery_status !== 'delivered' && o.delivery_status !== 'cancelled').map(order => {
-                const isCod = order.payment_method?.toLowerCase().includes('cod');
-                
+
+            {activeOrders.length === 0 ? (
+              <div className="bg-[#141414] border border-white/10 rounded-2xl p-8 text-center space-y-2">
+                <span className="text-4xl block mb-1">📭</span>
+                <h3 className="text-sm font-black text-white">No pending deliveries at the moment.</h3>
+                <p className="text-xs text-gray-400">
+                  {completedOrders.length > 0 
+                    ? `You have completed ${completedOrders.length} deliveries. New orders will appear here automatically.`
+                    : 'Check back shortly or contact dispatch manager.'}
+                </p>
+              </div>
+            ) : (
+              activeOrders.map(order => {
+                const isCod = isCodOrder(order);
+                const step = order.delivery_status || 'assigned';
+
                 return (
-                  <div key={order.id} style={{ backgroundColor: 'white', borderRadius: '12px', borderLeft: '5px solid var(--color-gold)', padding: '1rem', boxShadow: '0 3px 6px rgba(0,0,0,0.05)' }}>
-                    
-                    {/* Header */}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', borderBottom: '1px solid #f3f4f6', paddingBottom: '0.5rem' }}>
-                      <span style={{ fontWeight: 800, fontSize: '0.95rem' }}>{order.id}</span>
-                      <span style={{ 
-                        fontSize: '0.75rem', 
-                        fontWeight: 700, 
-                        textTransform: 'uppercase', 
-                        padding: '0.2rem 0.5rem', 
-                        borderRadius: '4px',
-                        backgroundColor: 
-                          order.delivery_status === 'assigned' ? '#fee2e2' :
-                          order.delivery_status === 'accepted' ? '#eff6ff' :
-                          order.delivery_status === 'picked_up' ? '#fef3c7' :
-                          '#dcfce7',
-                        color:
-                          order.delivery_status === 'assigned' ? '#b91c1c' :
-                          order.delivery_status === 'accepted' ? '#1e40af' :
-                          order.delivery_status === 'picked_up' ? '#d97706' :
-                          '#15803d'
-                      }}>
-                        {order.delivery_status}
+                  <div 
+                    key={order.id}
+                    className="bg-[#141414] border border-white/10 rounded-2xl p-4 space-y-3 shadow-lg relative overflow-hidden"
+                  >
+                    {/* Status accent bar */}
+                    <div className={`absolute top-0 left-0 right-0 h-1 ${
+                      step === 'out_for_delivery' ? 'bg-[#D4AF37]' :
+                      step === 'picked_up' ? 'bg-amber-500' :
+                      step === 'accepted' ? 'bg-blue-500' :
+                      'bg-red-500'
+                    }`} />
+
+                    {/* Order Header */}
+                    <div className="flex justify-between items-center pt-1">
+                      <div>
+                        <strong className="text-sm font-black text-white">#{order.id}</strong>
+                        <span className="text-[11px] text-gray-400 block font-mono">{formatIST(order.created_at)}</span>
+                      </div>
+                      <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase border ${
+                        step === 'out_for_delivery'
+                          ? 'bg-[#D4AF37]/20 text-[#D4AF37] border-[#D4AF37]/40'
+                          : step === 'picked_up'
+                          ? 'bg-amber-950 text-amber-300 border-amber-500/40'
+                          : step === 'accepted'
+                          ? 'bg-blue-950 text-blue-300 border-blue-500/40'
+                          : 'bg-red-950 text-red-300 border-red-500/40'
+                      }`}>
+                        {step.replace('_', ' ')}
                       </span>
                     </div>
 
-                    {/* Customer Info */}
-                    <div style={{ fontSize: '0.9rem', marginBottom: '0.75rem', color: '#374151' }}>
-                      <div style={{ fontWeight: 700, marginBottom: '0.25rem' }}>👤 {order.customer_name}</div>
-                      <div style={{ color: '#6b7280', fontSize: '0.85rem', marginBottom: '0.4rem' }}>📞 {order.customer_phone}</div>
-                      <div style={{ fontSize: '0.85rem', padding: '0.5rem', backgroundColor: '#f9fafb', borderRadius: '6px', border: '1px solid #e5e7eb' }}>
-                        📍 <strong>Address:</strong> {order.delivery_address}
+                    {/* Customer & Address Details */}
+                    <div className="bg-black/40 border border-white/5 rounded-xl p-3 space-y-1.5 text-xs">
+                      <div className="flex justify-between items-center">
+                        <span className="font-bold text-white">👤 {order.customer_name}</span>
+                        <a 
+                          href={`tel:${order.customer_phone}`} 
+                          className="px-2 py-0.5 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[11px] rounded-lg flex items-center gap-1"
+                        >
+                          📞 Call
+                        </a>
                       </div>
+                      <p className="text-gray-300 text-[11px] leading-relaxed">
+                        📍 <strong>Delivery Address:</strong><br/>
+                        <span className="text-gray-400">{order.delivery_address}</span>
+                      </p>
                     </div>
 
-                    {/* Order items summary */}
-                    <div style={{ backgroundColor: '#fafafa', padding: '0.5rem', borderRadius: '6px', marginBottom: '0.75rem', fontSize: '0.8rem' }}>
-                      <strong style={{ color: '#6b7280', display: 'block', marginBottom: '0.25rem' }}>Items Ordered:</strong>
+                    {/* Items Summary */}
+                    <div className="text-xs text-gray-400 space-y-1 bg-black/20 p-2.5 rounded-xl border border-white/5">
+                      <span className="text-[10px] font-bold uppercase text-gray-500 block">Items in Order:</span>
                       {order.items?.map((item, idx) => (
-                        <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', color: '#4b5563' }}>
+                        <div key={idx} className="flex justify-between text-gray-300">
                           <span>• {item.name} (x{item.quantity})</span>
-                          <span>₹{item.price * item.quantity}</span>
+                          <span>₹{(item.price * item.quantity).toLocaleString('en-IN')}</span>
                         </div>
                       ))}
                     </div>
 
-                    {/* Financial details */}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', marginBottom: '1rem', borderTop: '1px solid #f3f4f6', paddingTop: '0.5rem' }}>
-                      <span>Payment: <strong style={{ color: isCod ? 'var(--color-red)' : '#10b981' }}>{order.payment_method}</strong></span>
-                      <span>Total: <strong style={{ fontSize: '1rem' }}>₹{order.total}</strong></span>
+                    {/* Financial Summary */}
+                    <div className="flex justify-between items-center text-xs pt-1 border-t border-white/5">
+                      <div>
+                        <span className="text-gray-400 text-[11px] block">Payment Mode:</span>
+                        <strong className={isCod ? 'text-red-400 font-black' : 'text-emerald-400 font-black'}>
+                          {order.payment_method} ({order.payment_status || 'Pending'})
+                        </strong>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-gray-400 text-[11px] block">
+                          {isCod ? 'Collect Cash:' : 'Order Total:'}
+                        </span>
+                        <strong className="text-base font-black text-white">
+                          ₹{(order.total || 0).toLocaleString('en-IN')}
+                        </strong>
+                      </div>
                     </div>
 
-                    {/* Action buttons based on status */}
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
-                      
-                      {order.delivery_status === 'assigned' && (
-                        <>
-                          <button 
+                    {/* Action Step Workflow Buttons */}
+                    <div className="pt-1">
+                      {step === 'assigned' && (
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            disabled={isSubmittingStatus}
                             onClick={() => handleUpdateDeliveryStatus(order.id, 'accepted')}
-                            style={{ flex: 1, padding: '0.65rem', backgroundColor: '#10b981', color: 'white', border: 'none', borderRadius: '6px', fontWeight: 700, fontSize: '0.85rem', cursor: 'pointer' }}
+                            className="py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black uppercase rounded-xl shadow-md disabled:opacity-50"
                           >
-                            Accept Order ✓
+                            ✓ Accept Order
                           </button>
-                          <button 
+                          <button
+                            disabled={isSubmittingStatus}
                             onClick={() => handleUpdateDeliveryStatus(order.id, 'rejected')}
-                            style={{ padding: '0.65rem', backgroundColor: '#f3f4f6', color: '#b91c1c', border: '1px solid #fca5a5', borderRadius: '6px', fontWeight: 700, fontSize: '0.85rem', cursor: 'pointer' }}
+                            className="py-2.5 bg-white/5 hover:bg-white/10 text-red-400 border border-red-500/30 text-xs font-bold uppercase rounded-xl disabled:opacity-50"
                           >
-                            Reject
+                            Decline
                           </button>
-                        </>
+                        </div>
                       )}
 
-                      {order.delivery_status === 'accepted' && (
-                        <button 
+                      {step === 'accepted' && (
+                        <button
+                          disabled={isSubmittingStatus}
                           onClick={() => handleUpdateDeliveryStatus(order.id, 'picked_up')}
-                          style={{ flex: 1, padding: '0.65rem', backgroundColor: '#d97706', color: 'white', border: 'none', borderRadius: '6px', fontWeight: 700, fontSize: '0.85rem', cursor: 'pointer' }}
+                          className="w-full py-2.5 bg-amber-600 hover:bg-amber-500 text-white text-xs font-black uppercase rounded-xl shadow-md disabled:opacity-50"
                         >
-                          📦 Mark Picked Up
+                          📦 Confirm Pickup at Turbhe Hub
                         </button>
                       )}
 
-                      {order.delivery_status === 'picked_up' && (
-                        <button 
+                      {step === 'picked_up' && (
+                        <button
+                          disabled={isSubmittingStatus}
                           onClick={() => handleUpdateDeliveryStatus(order.id, 'out_for_delivery')}
-                          style={{ flex: 1, padding: '0.65rem', backgroundColor: 'var(--color-red)', color: 'white', border: 'none', borderRadius: '6px', fontWeight: 700, fontSize: '0.85rem', cursor: 'pointer' }}
+                          className="w-full py-2.5 bg-[#D4AF37] hover:bg-[#c49f2f] text-black text-xs font-black uppercase rounded-xl shadow-md disabled:opacity-50"
                         >
-                          🛵 Mark Out For Delivery
+                          🛵 Start Delivery Route
                         </button>
                       )}
 
-                      {order.delivery_status === 'out_for_delivery' && (
-                        <button 
+                      {step === 'out_for_delivery' && (
+                        <button
                           onClick={() => {
-                            // Focus OTP overlay modal
                             setVerifyingOrder(order);
                             setEnteredOtp('');
                             setOtpError('');
                           }}
-                          style={{ flex: 1, padding: '0.65rem', backgroundColor: '#16a34a', color: 'white', border: 'none', borderRadius: '6px', fontWeight: 700, fontSize: '0.85rem', cursor: 'pointer' }}
+                          className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black uppercase rounded-xl shadow-md flex items-center justify-center gap-1.5"
                         >
-                          🏁 Complete Delivery (OTP/COD)
+                          🔑 Enter Customer OTP & Complete Delivery
                         </button>
                       )}
-
-                      {/* Call and Navigation helper triggers */}
-                      <a 
-                        href={`tel:${order.customer_phone}`}
-                        style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none', padding: '0.5rem', backgroundColor: '#f3f4f6', border: '1px solid #d1d5db', borderRadius: '6px', fontSize: '0.9rem', cursor: 'pointer' }}
-                        title="Call Customer"
-                      >
-                        📞 Call
-                      </a>
-
-                      <button 
-                        onClick={() => window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(order.delivery_address)}`, '_blank')}
-                        style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0.5rem 0.85rem', backgroundColor: '#f3f4f6', border: '1px solid #d1d5db', borderRadius: '6px', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer' }}
-                      >
-                        🗺️ Navigate
-                      </button>
-
                     </div>
-
                   </div>
                 );
-              })}
-            </div>
-          )}
+              })
+            )}
+          </div>
+        )}
 
-        </div>
-      ) : (
-        // Earnings Tab
-        <div style={{ padding: '1rem' }}>
-          
-          <div style={{ backgroundColor: 'white', padding: '1.5rem', borderRadius: '12px', boxShadow: '0 4px 6px rgba(0,0,0,0.05)', border: '1px solid #e5e7eb', marginBottom: '1.25rem' }}>
-            <h3 style={{ margin: '0 0 1rem 0', fontSize: '1rem', fontWeight: 800, textTransform: 'uppercase', color: '#6b7280', borderBottom: '1px solid #eee', paddingBottom: '0.5rem' }}>
-              Payout Ledger Statement
-            </h3>
-            
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '0.9rem', color: '#4b5563' }}>Today's Earnings (₹50/del)</span>
-                <strong style={{ fontSize: '1.2rem', color: 'var(--color-gold)' }}>₹{earnings.today}</strong>
+        {/* Tab 2: Completed Deliveries History */}
+        {activeTab === 'completed' && (
+          <div className="space-y-3">
+            <h2 className="text-xs font-black uppercase text-gray-400 tracking-wider">
+              Completed Deliveries History ({completedOrders.length})
+            </h2>
+
+            {completedOrders.length === 0 ? (
+              <div className="bg-[#141414] border border-white/10 rounded-2xl p-8 text-center text-gray-400 text-xs">
+                No completed deliveries yet. Completed orders will appear here with delivery timestamps and COD collection records.
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '0.9rem', color: '#4b5563' }}>Weekly Earnings</span>
-                <strong style={{ fontSize: '1.2rem' }}>₹{earnings.weekly}</strong>
+            ) : (
+              completedOrders.map(order => {
+                const isCod = isCodOrder(order);
+                return (
+                  <div key={order.id} className="bg-[#141414] border border-white/10 rounded-2xl p-4 space-y-2 text-xs">
+                    <div className="flex justify-between items-center pb-2 border-b border-white/5">
+                      <div>
+                        <strong className="text-white text-sm">#{order.id}</strong>
+                        <span className="text-[11px] text-gray-400 block font-mono">{formatIST(order.created_at)}</span>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-950 text-emerald-300 border border-emerald-500/30 uppercase">
+                        Delivered ✓
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-gray-300 text-[11px]">
+                      <div>
+                        <span className="text-gray-500 block">Customer:</span>
+                        <strong>{order.customer_name}</strong>
+                      </div>
+                      <div>
+                        <span className="text-gray-500 block">Payment:</span>
+                        <strong className={isCod ? 'text-red-400' : 'text-emerald-400'}>
+                          {order.payment_method}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-gray-500 block">{isCod ? 'COD Amount:' : 'Order Total:'}</span>
+                        <strong className="text-white text-xs">₹{order.total}</strong>
+                      </div>
+                      <div>
+                        <span className="text-gray-500 block">Your Incentive:</span>
+                        <strong className="text-emerald-400 text-xs">+₹50</strong>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+
+        {/* Tab 3: Earnings & COD Handover */}
+        {activeTab === 'earnings' && (
+          <div className="space-y-4">
+            <div className="bg-[#141414] border border-white/10 rounded-2xl p-5 space-y-3">
+              <h2 className="text-xs font-black uppercase text-[#D4AF37] tracking-wider">
+                Financial Summary & COD Settlement
+              </h2>
+
+              <div className="space-y-2.5 text-xs divide-y divide-white/5">
+                <div className="flex justify-between pt-1">
+                  <span className="text-gray-400">Deliveries Completed Today:</span>
+                  <strong className="text-white">{deliveredToday.length} orders</strong>
+                </div>
+                <div className="flex justify-between pt-2">
+                  <span className="text-gray-400">Today's Earnings (@ ₹50/order):</span>
+                  <strong className="text-emerald-400 font-black text-sm">₹{todayEarnings}</strong>
+                </div>
+                <div className="flex justify-between pt-2">
+                  <span className="text-gray-400">Today's Cash COD Collected:</span>
+                  <strong className="text-white font-black">₹{todayCodCollected.toLocaleString('en-IN')}</strong>
+                </div>
+                <div className="flex justify-between pt-2">
+                  <span className="text-gray-400">Cash Pending Handover to Branch:</span>
+                  <strong className="text-red-400 font-black">₹{pendingCashHandover.toLocaleString('en-IN')}</strong>
+                </div>
+                <div className="flex justify-between pt-2">
+                  <span className="text-gray-400">All-Time Deliveries:</span>
+                  <strong className="text-white">{lifetimeDeliveries} orders</strong>
+                </div>
+                <div className="flex justify-between pt-2">
+                  <span className="text-gray-400">All-Time Total Earnings:</span>
+                  <strong className="text-emerald-300 font-black text-base">₹{lifetimeEarnings.toLocaleString('en-IN')}</strong>
+                </div>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '0.9rem', color: '#4b5563' }}>Monthly Earnings</span>
-                <strong style={{ fontSize: '1.2rem' }}>₹{earnings.monthly}</strong>
-              </div>
-              <hr style={{ border: 'none', borderTop: '1px dashed #e5e7eb', margin: '0.5rem 0' }} />
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '0.9rem', color: '#4b5563' }}>Total Completed Deliveries</span>
-                <strong style={{ fontSize: '1.1rem', color: '#10b981' }}>{earnings.totalDeliveries}</strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '0.9rem', color: '#4b5563' }}>Total COD Cash Collected</span>
-                <strong style={{ fontSize: '1.1rem', color: 'var(--color-red)' }}>₹{earnings.codCollected}</strong>
-              </div>
+            </div>
+
+            <div className="bg-black/40 border border-white/5 rounded-2xl p-4 text-xs text-gray-400 space-y-1.5">
+              <h3 className="font-bold text-white text-[11px] uppercase tracking-wider">Cash Settlement Policy</h3>
+              <p className="text-[11px] leading-relaxed">
+                Physical COD cash collected from customers must be deposited at the Turbhe Hub branch counter by the end of each shift (8:00 PM). Partner delivery earnings are disbursed directly to your registered bank account every Monday.
+              </p>
             </div>
           </div>
+        )}
 
-          <div style={{ backgroundColor: 'white', padding: '1rem', borderRadius: '12px', boxShadow: '0 4px 6px rgba(0,0,0,0.05)', color: '#4b5563', fontSize: '0.85rem', lineHeight: '1.5' }}>
-            <strong>💡 Earnings Note:</strong> Incentive collection payouts are calculated at ₹50 per successful package verification completion. COD cash balances must be deposited at the Turbhe store outlet branch manager daily.
+        {/* Tab 4: Profile */}
+        {activeTab === 'profile' && (
+          <div className="space-y-4">
+            <div className="bg-[#141414] border border-white/10 rounded-2xl p-5 space-y-3 text-xs">
+              <h2 className="text-xs font-black uppercase text-[#D4AF37] tracking-wider border-b border-white/10 pb-2">
+                Partner Profile
+              </h2>
+
+              <div className="space-y-2 text-gray-300">
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Full Name:</span>
+                  <strong className="text-white">{partnerName}</strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Email:</span>
+                  <span className="text-gray-300">{partner?.email}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Partner Role:</span>
+                  <span className="text-emerald-400 font-bold">Authorized MeatCity Courier</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Operating Branch:</span>
+                  <span className="text-white">Turbhe Central Hub, Navi Mumbai</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Per-Order Earning Rate:</span>
+                  <span className="text-emerald-400 font-bold">₹50 / Successful Delivery</span>
+                </div>
+              </div>
+            </div>
+
+            <button
+              onClick={handleLogout}
+              className="w-full py-3 bg-red-950/60 hover:bg-red-900 border border-red-500/30 text-red-300 text-xs font-black uppercase rounded-xl transition-all"
+            >
+              Sign Out of Courier Account
+            </button>
           </div>
+        )}
+      </div>
 
-        </div>
-      )}
-
-      {/* OTP Delivery Verification Overlay Modal */}
+      {/* OTP Delivery Verification Modal */}
       {verifyingOrder && (
-        <div className="flex-center" style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.6)', zIndex: 1200, padding: '1rem' }}>
-          <div className="checkout-card" style={{ maxWidth: '400px', width: '100%', backgroundColor: '#fff', padding: '1.75rem', borderRadius: '12px', boxShadow: '0 10px 25px rgba(0,0,0,0.1)' }}>
-            <h3 style={{ margin: '0 0 1rem 0', fontWeight: 800, fontSize: '1.15rem', display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--color-gold)' }}>
-              🏁 Complete Order: {verifyingOrder.id}
-            </h3>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm">
+          <div className="bg-[#141414] border border-white/15 p-6 rounded-2xl w-full max-w-sm space-y-4 shadow-2xl">
+            <div className="flex justify-between items-center pb-2 border-b border-white/10">
+              <h3 className="font-black text-white text-sm">Verify Delivery OTP</h3>
+              <button 
+                onClick={() => {
+                  setVerifyingOrder(null);
+                  setEnteredOtp('');
+                  setOtpError('');
+                }} 
+                className="text-gray-400 hover:text-white"
+              >
+                ✕
+              </button>
+            </div>
 
-            {/* COD Cash Collection Module prefilled checks */}
-            {verifyingOrder.payment_method?.toLowerCase().includes('cod') && (
-              <div style={{ backgroundColor: '#fffbeb', border: '1px solid #fef3c7', padding: '0.85rem', borderRadius: '8px', marginBottom: '1.25rem' }}>
-                <span style={{ fontSize: '0.75rem', color: '#b45309', display: 'block', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px' }}>💵 CASH ON DELIVERY ORDER</span>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.25rem' }}>
-                  <span style={{ fontSize: '0.85rem', fontWeight: 700 }}>Amount to Collect:</span>
-                  <strong style={{ fontSize: '1.2rem', color: 'var(--color-red)' }}>₹{verifyingOrder.total}</strong>
-                </div>
-                <div style={{ fontSize: '0.75rem', color: '#6b7280', marginTop: '0.5rem' }}>
-                  Please collect cash from the customer first before entering the verification OTP.
-                </div>
+            <div className="text-xs text-gray-300 space-y-1">
+              <p>Order: <strong>#{verifyingOrder.id}</strong></p>
+              <p>Customer: <strong>{verifyingOrder.customer_name}</strong></p>
+              <p className="text-[11px] text-gray-400">Ask the customer for the 4-digit delivery PIN sent to their phone.</p>
+            </div>
+
+            {otpError && (
+              <div className="p-2.5 bg-red-950/50 border border-red-500/40 rounded-xl text-red-300 text-xs font-semibold">
+                ⚠️ {otpError}
               </div>
             )}
 
-            <form onSubmit={handleVerifyOtp}>
-              {otpError && (
-                <div style={{ color: 'var(--color-red)', fontSize: '0.8rem', fontWeight: 600, marginBottom: '0.75rem', textAlign: 'center' }}>
-                  {otpError}
-                </div>
-              )}
-
-              <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                <label className="form-label" style={{ fontSize: '0.85rem', fontWeight: 700, display: 'block', marginBottom: '0.5rem' }}>
-                  Enter Customer Delivery OTP
+            <form onSubmit={handleVerifyOtp} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-gray-400 uppercase tracking-wider mb-1">
+                  Enter 4-Digit OTP
                 </label>
-                <input 
-                  type="text" 
-                  className="form-input" 
-                  maxLength={4}
+                <input
+                  type="text"
+                  maxLength={6}
                   required
+                  autoFocus
                   value={enteredOtp}
-                  onChange={e => setEnteredOtp(e.target.value.replace(/\D/g, ''))}
+                  onChange={e => setEnteredOtp(e.target.value)}
                   placeholder="e.g. 6482"
-                  style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid #d1d5db', fontSize: '1.25rem', fontWeight: 800, textAlign: 'center', letterSpacing: '0.5rem' }}
+                  className="w-full px-4 py-3 bg-black/60 border border-white/15 rounded-xl text-white font-mono text-center text-lg tracking-widest focus:outline-none focus:border-[#D4AF37]"
                 />
-                <span style={{ fontSize: '0.7rem', color: '#6b7280', display: 'block', marginTop: '0.4rem', textAlign: 'center' }}>
-                  Ask the customer for the 4-digit code shown in their Order History details. (Test OTP code is: <strong>{verifyingOrder.delivery_otp || '6482'}</strong>)
-                </span>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                <button 
-                  type="button" 
-                  onClick={() => setVerifyingOrder(null)}
-                  className="admin-btn admin-btn-secondary"
-                  style={{ fontWeight: 700 }}
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVerifyingOrder(null);
+                    setEnteredOtp('');
+                    setOtpError('');
+                  }}
+                  className="px-4 py-2 bg-white/5 hover:bg-white/10 text-gray-300 text-xs font-bold rounded-xl"
                 >
                   Cancel
                 </button>
-                <button 
-                  type="submit" 
-                  className="admin-btn admin-btn-success"
-                  style={{ fontWeight: 700 }}
+                <button
+                  type="submit"
+                  disabled={isSubmittingStatus || !enteredOtp.trim()}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black uppercase rounded-xl disabled:opacity-50"
                 >
-                  Confirm Delivery ✓
+                  {isSubmittingStatus ? 'Verifying...' : 'Complete Delivery ✓'}
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
-
     </div>
   );
 }

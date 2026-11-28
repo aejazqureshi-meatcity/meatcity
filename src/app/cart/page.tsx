@@ -801,22 +801,31 @@ export default function CartPage() {
     if (!user || !userProfile || cashRequestAmount <= 0) return;
     setIsProcessingPayment(true);
 
-    const newRequest = {
-      id: 'req-' + Math.floor(100000 + Math.random() * 900000),
-      user_id: user.id,
-      business_name: userProfile.business_name || 'N/A',
-      customer_name: userProfile.full_name || 'N/A',
-      customer_phone: userProfile.phone || 'N/A',
-      amount: Number(cashRequestAmount),
-      preferred_date: cashRequestDate,
-      remarks: cashRequestRemarks,
-      status: 'Pending',
-      created_at: new Date().toISOString()
-    };
+    try {
+      const idempotencyKey = `ik-cart-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const res = await fetch('/api/b2b/cash-collection', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          amount: Number(cashRequestAmount),
+          preferred_date: cashRequestDate,
+          remarks: cashRequestRemarks,
+          idempotency_key: idempotencyKey,
+        }),
+      });
 
-    await supabase.from('cash_collection_requests').insert(newRequest);
-    setIsProcessingPayment(false);
-    setCashRequestSuccess(true);
+      const resData = await res.json();
+      if (!res.ok || resData.error) {
+        alert('Failed to submit cash collection request: ' + (resData.error || 'Server error'));
+        return;
+      }
+
+      setCashRequestSuccess(true);
+    } catch (err: any) {
+      alert('Network error submitting request: ' + err.message);
+    } finally {
+      setIsProcessingPayment(false);
+    }
   };
 
   const completeOrderWithPayment = async (payStatus: string, upiRef: string = '') => {

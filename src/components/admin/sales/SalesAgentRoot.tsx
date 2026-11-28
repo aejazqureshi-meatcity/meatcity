@@ -141,9 +141,9 @@ export default function SalesAgentRoot({
   // Known signatures of previously seeded fabricated test records
   const isFabricatedSeedRecord = (item: any) => {
     if (!item) return false;
-    const phone = (item.phone || '').replace(/\D/g, '');
-    const id = (item.id || '').toLowerCase();
-    const name = (item.business_name || '').toLowerCase().trim();
+    const phone = String(item.phone || '').replace(/\D/g, '');
+    const id = String(item.id || '').toLowerCase();
+    const name = String(item.business_name || '').toLowerCase().trim();
 
     const FAKE_PHONES = ['9820112233', '9833445566', '9892001122', '9819776655', '9867112244', '9820556677', '9821889900', '9819223344'];
     const FAKE_IDS = ['seed-1', 'seed-2', 'seed-3', 'lead-1', 'lead-2'];
@@ -505,7 +505,7 @@ export default function SalesAgentRoot({
 
       {/* Sub-Navigation Header Bar */}
       <div className="bg-[#111111] border border-white/5 rounded-2xl p-2.5 overflow-x-auto shadow-2xl w-full max-w-full min-w-0 scrollbar-none" style={{ WebkitOverflowScrolling: 'touch' }}>
-        <div className="flex items-center gap-1.5 min-w-max pb-1">
+        <div className="inline-flex items-center gap-1.5 min-w-max pb-1">
           {TABS.map((tab) => {
             const isActive = activeTab === tab.id;
             const isApprovals = tab.id === 'approvals' && pendingApprovalsCount > 0;

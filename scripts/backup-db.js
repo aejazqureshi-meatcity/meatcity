@@ -35,15 +35,20 @@ const supabase = createClient(supabaseUrl, serviceKey);
 async function backup() {
   const tables = [
     'products', 'orders', 'order_items', 'categories', 'users', 'delivery_partners',
-    'loyalty_accounts', 'loyalty_stamp_cards', 'loyalty_rewards', 'loyalty_settings', 'loyalty_points_ledger',
+    'cash_collection_requests', 'payments', 'notifications', 'addresses', 'coupons',
+    'serviceable_pincodes', 'admin_settings',
+    'loyalty_accounts', 'loyalty_stamp_cards', 'loyalty_stamps', 'loyalty_rewards',
+    'loyalty_reward_claims', 'loyalty_settings', 'loyalty_points_ledger',
+    'loyalty_points_reservations', 'loyalty_referrals', 'loyalty_tiers', 'loyalty_audit_logs',
     'reviews', 'b2b_paper_rates', 'b2b_product_pricing_rules', 'b2b_rate_history',
+    'b2b_pricing_audit_logs',
     'sales_leads', 'sales_messages', 'sales_quotations', 'sales_follow_ups', 'sales_settings'
   ];
 
   const backupData = { timestamp: new Date().toISOString(), tables: {} };
   
   if (!fs.existsSync('backups')) fs.mkdirSync('backups');
-  const filename = 'backups/db-backup-' + new Date().toISOString().replace(/[:.]/g, '-') + '.json';
+  const filename = 'backups/db-backup-pre-launch-' + new Date().toISOString().replace(/[:.]/g, '-') + '.json';
 
   for (const t of tables) {
     try {

@@ -478,7 +478,7 @@ html, body {
     align-items: flex-start;
     width: 100%;
     max-width: 100%;
-    overflow: hidden;
+    overflow: visible;
     box-sizing: border-box;
   }
   .admin-header-title-block {
@@ -534,13 +534,13 @@ html, body {
     width: 100%;
     max-width: 100%;
     min-width: 0;
-    overflow: hidden;
+    overflow: visible;
   }
   .admin-header-title-block {
     width: 100%;
     max-width: 100%;
     min-width: 0;
-    overflow: hidden;
+    overflow: visible;
   }
   .admin-header-title-block h1 {
     font-size: 1.05rem;

@@ -26,7 +26,7 @@ export default function LoyaltyOverview({ onNavigateTab }: { onNavigateTab: (tab
     setIsLoading(true);
     setError(null);
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
 
     try {
       const supabase = createClient();
@@ -77,10 +77,10 @@ export default function LoyaltyOverview({ onNavigateTab }: { onNavigateTab: (tab
 
   if (isLoading) {
     return (
-      <div className="w-full max-w-sm mx-auto py-12 px-4 flex flex-col items-center justify-center text-center text-text-secondary text-sm">
+      <div className="w-full max-w-full py-12 px-4 flex flex-col items-center justify-center text-center text-text-secondary text-sm">
         <div className="animate-spin text-3xl mb-3">👑</div>
-        <div className="font-bold text-white text-base mb-1">Loading Loyalty Dashboard</div>
-        <div className="text-xs text-text-secondary">Retrieving member statistics and points liability...</div>
+        <div className="font-bold text-white text-sm sm:text-base mb-1">Loading Loyalty Dashboard</div>
+        <div className="text-xs text-text-secondary max-w-xs mx-auto">Retrieving member statistics and points liability...</div>
       </div>
     );
   }

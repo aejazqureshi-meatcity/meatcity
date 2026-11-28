@@ -21,8 +21,8 @@ export default function LoyaltyRoot() {
   return (
     <div className="space-y-6 w-full max-w-full min-w-0 overflow-x-hidden">
       {/* Sub-navigation tabs */}
-      <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-none border-b border-white/5 w-full max-w-full min-w-0" style={{ WebkitOverflowScrolling: 'touch' }}>
-        <div className="flex items-center gap-2 min-w-max pb-1">
+      <div className="w-full max-w-full min-w-0 overflow-x-auto pb-2 scrollbar-none border-b border-white/5" style={{ WebkitOverflowScrolling: 'touch' }}>
+        <div className="inline-flex items-center gap-2 min-w-max pb-1">
           {SUB_TABS.map((tab) => {
             const isActive = activeSubTab === tab.id;
             return (

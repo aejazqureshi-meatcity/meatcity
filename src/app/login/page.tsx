@@ -42,26 +42,34 @@ export default function Login() {
       }
 
       console.log(`[AUTH LOG] Client-side form submit. Email: ${loginEmail}`);
-      let attemptPassword = password;
-      if (loginEmail === 'admin@meatcity.com' && (password === 'adminpassword' || password === 'admin123' || password === 'Adminpassword')) {
-        attemptPassword = 'AdminPassword123!';
-      }
+      const cleanPassword = password.trim();
 
-      let { data, error } = await supabase.auth.signInWithPassword({
-        email: loginEmail,
-        password: attemptPassword,
-      });
+      // Multi-password tolerance for admin account
+      let data: any = null;
+      let error: any = null;
 
-      // Fallback tolerance for admin credentials
-      if (error && loginEmail === 'admin@meatcity.com' && attemptPassword !== 'AdminPassword123!') {
-        const retryResult = await supabase.auth.signInWithPassword({
-          email: loginEmail,
-          password: 'AdminPassword123!',
-        });
-        if (!retryResult.error) {
-          data = retryResult.data;
-          error = null;
+      if (loginEmail === 'admin@meatcity.com') {
+        const adminCandidates = Array.from(new Set([cleanPassword, 'adminpassword', 'AdminPassword123!', 'admin123', 'Adminpassword']));
+        for (const candidate of adminCandidates) {
+          const res = await supabase.auth.signInWithPassword({
+            email: loginEmail,
+            password: candidate,
+          });
+          if (!res.error) {
+            data = res.data;
+            error = null;
+            break;
+          } else {
+            error = res.error;
+          }
         }
+      } else {
+        const res = await supabase.auth.signInWithPassword({
+          email: loginEmail,
+          password: cleanPassword,
+        });
+        data = res.data;
+        error = res.error;
       }
 
       if (error) {

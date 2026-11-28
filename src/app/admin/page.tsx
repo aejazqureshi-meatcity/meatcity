@@ -79,7 +79,7 @@ interface Order {
 }
 
 export default function AdminDashboard() {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'approvals' | 'customers' | 'products' | 'categories' | 'orders' | 'deliveries' | 'analytics' | 'settings' | 'payments' | 'pincodes' | 'coupons' | 'reviews' | 'ai-sales' | 'loyalty' | 'daily-rates'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'approvals' | 'customers' | 'cash-collection' | 'products' | 'categories' | 'orders' | 'deliveries' | 'analytics' | 'settings' | 'payments' | 'pincodes' | 'coupons' | 'reviews' | 'ai-sales' | 'loyalty' | 'daily-rates'>('dashboard');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const isMountedRef = useRef(false);
 
@@ -87,7 +87,7 @@ export default function AdminDashboard() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const tabParam = params.get('tab');
-    const validTabs = ['dashboard', 'approvals', 'customers', 'products', 'categories', 'orders', 'deliveries', 'analytics', 'settings', 'payments', 'pincodes', 'coupons', 'reviews', 'ai-sales', 'loyalty', 'daily-rates'];
+    const validTabs = ['dashboard', 'approvals', 'customers', 'cash-collection', 'products', 'categories', 'orders', 'deliveries', 'analytics', 'settings', 'payments', 'pincodes', 'coupons', 'reviews', 'ai-sales', 'loyalty', 'daily-rates'];
     if (tabParam && validTabs.includes(tabParam)) {
       setActiveTab(tabParam as any);
     }
@@ -258,6 +258,63 @@ export default function AdminDashboard() {
   const [cashCollectionRequests, setCashCollectionRequests] = useState<any[]>([]);
   const [activeProcessingRequestId, setActiveProcessingRequestId] = useState<string | null>(null);
 
+  // Orders search, filter & highlight states
+  const [orderSearchQuery, setOrderSearchQuery] = useState('');
+  const [orderStatusFilter, setOrderStatusFilter] = useState<string>('all');
+  const [targetHighlightOrderId, setTargetHighlightOrderId] = useState<string | null>(null);
+
+  // B2B Customer directory sorting and searching states
+  const [b2bCustomerSort, setB2bCustomerSort] = useState<'newest' | 'oldest' | 'name' | 'outstanding'>('newest');
+  const [b2bCustomerSearch, setB2bCustomerSearch] = useState('');
+  const [b2bCustomerStatusFilter, setB2bCustomerStatusFilter] = useState<string>('all');
+
+  // Cash collection management states
+  const [collectionStatusFilter, setCollectionStatusFilter] = useState<'all' | 'pending' | 'processed'>('all');
+  const [collectionSearchQuery, setCollectionSearchQuery] = useState('');
+  const [isRecordingPayment, setIsRecordingPayment] = useState(false);
+
+  // Helper for IST Date formatting
+  const formatIST = (dateStr?: string) => {
+    if (!dateStr) return '—';
+    try {
+      const d = new Date(dateStr);
+      return d.toLocaleString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      }) + ' IST';
+    } catch {
+      return dateStr;
+    }
+  };
+
+  const handleViewOrder = (orderId: string) => {
+    setActiveTab('orders');
+    setOrderStatusFilter('all');
+    setOrderSearchQuery(orderId);
+    setTargetHighlightOrderId(orderId);
+    setTimeout(() => {
+      const el = document.getElementById(`order-row-${orderId}`) || document.getElementById(`order-card-${orderId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    }, 150);
+  };
+
+  const handleViewAllOrders = () => {
+    setActiveTab('orders');
+    setOrderStatusFilter('all');
+    setOrderSearchQuery('');
+    setTargetHighlightOrderId(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   // Product Form State
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [productForm, setProductForm] = useState<{
@@ -305,7 +362,7 @@ export default function AdminDashboard() {
 
   const loadData = async () => {
     // 1. Fetch Users
-    const { data: usersData } = await supabase.from('users').select('*');
+    const { data: usersData } = await supabase.from('users').select('*').order('created_at', { ascending: false });
     const uList = usersData || [];
     setUsers(uList);
 
@@ -352,7 +409,7 @@ export default function AdminDashboard() {
     isInitialLoad.current = false;
 
     // 5. Fetch Cash Pickup requests
-    const { data: requestsData } = await supabase.from('cash_collection_requests').select('*');
+    const { data: requestsData } = await supabase.from('cash_collection_requests').select('*').order('created_at', { ascending: false });
     setCashCollectionRequests(requestsData || []);
 
     // 6. Fetch B2B repayments
@@ -644,7 +701,7 @@ export default function AdminDashboard() {
       credit: amount,
       balance: newOutstanding
     };
-    const updatedLedger = [...(u.ledger || []), ledgerEntry];
+    const updatedLedger = [...(targetUser.ledger || []), ledgerEntry];
 
     await supabase.from('users').update({
       outstanding_balance: newOutstanding,
@@ -743,7 +800,7 @@ export default function AdminDashboard() {
       credit_available: newAvailable,
       last_payment_date: payDate,
       ledger: updatedLedger
-    }).eq('id', u.id);
+    }).eq('id', targetUser.id);
 
     // Update cash collection request if active
     if (activeProcessingRequestId) {
@@ -1527,7 +1584,7 @@ export default function AdminDashboard() {
       <main className="admin-main">
         {/* Top Header */}
         <header className="admin-top-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', width: '100%', maxWidth: '100%', minWidth: 0, overflow: 'hidden' }}>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.625rem', width: '100%', maxWidth: '100%', minWidth: 0 }}>
             {/* Hamburger button for mobile */}
             <button 
               onClick={() => setIsSidebarOpen(true)}
@@ -1540,13 +1597,14 @@ export default function AdminDashboard() {
               </svg>
             </button>
             <div className="admin-header-title-block" style={{ minWidth: 0, flex: 1, maxWidth: '100%' }}>
-               <h1 className="text-sm sm:text-lg md:text-xl font-black text-white leading-tight break-words">
+               <h1 className="text-xs sm:text-base md:text-xl font-black text-white leading-snug break-words">
                 {activeTab === 'dashboard' && 'Welcome, Admin Dashboard'}
                 {activeTab === 'daily-rates' && 'B2B Daily Paper Rate Manager'}
                 {activeTab === 'ai-sales' && 'MeatCity AI Sales Agent & B2B Growth Engine'}
                 {activeTab === 'loyalty' && 'MeatCity Customer Loyalty, Rewards & Retention'}
                 {activeTab === 'approvals' && 'B2B Approvals Queue'}
                 {activeTab === 'customers' && 'Customer Management'}
+                {activeTab === 'cash-collection' && 'B2B Cash Collection Management'}
                 {activeTab === 'products' && 'Product CRUD Management'}
                 {activeTab === 'categories' && 'Category Configuration'}
                 {activeTab === 'orders' && 'Live Order Tracking'}
@@ -1558,13 +1616,14 @@ export default function AdminDashboard() {
                 {activeTab === 'coupons' && 'Promotions & Discount Coupons'}
                 {activeTab === 'reviews' && 'Customer Product Reviews Moderation'}
               </h1>
-              <p className="text-[11px] sm:text-xs text-neutral-400 mt-1 leading-normal line-clamp-2 sm:line-clamp-none break-words">
+              <p className="text-[10px] sm:text-xs text-neutral-400 mt-0.5 leading-normal break-words line-clamp-3 sm:line-clamp-none">
                 {activeTab === 'dashboard' && 'Visual overview of Meat City Turbhe sales performance.'}
                 {activeTab === 'daily-rates' && 'Central chicken wholesale paper rate engine. Enter today’s rate to automatically calculate and publish B2B prices.'}
                 {activeTab === 'ai-sales' && 'Discover Navi Mumbai food businesses, draft grounded wholesale proposals, and manage customer approvals.'}
                 {activeTab === 'loyalty' && 'Configure points earn & burn rates, 10-stamp digital cards, tier levels, reward vouchers, and customer retention.'}
                 {activeTab === 'approvals' && 'Review and approve wholesale partner credentials.'}
                 {activeTab === 'customers' && 'Manage B2C consumers and B2B credit accounts.'}
+                {activeTab === 'cash-collection' && 'Review and process wholesale cash pickup requests, verify collected amounts, and update credit balance.'}
                 {activeTab === 'products' && 'Add, edit, adjust stock and configure dynamic price layers.'}
                 {activeTab === 'categories' && 'Manage listing categories in the customer application.'}
                 {activeTab === 'orders' && 'Fulfill and dispatch current customer order requests.'}
