@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient as createServerClient } from '@/lib/supabase/server';
 import { getServiceClient } from '@/lib/pricing/b2b-pricing-service';
+import { notifyCashCollection } from '@/lib/telegram/business-assistant';
 
 export const dynamic = 'force-dynamic';
 
@@ -113,6 +114,22 @@ export async function POST(request: Request) {
       });
     } catch (nErr) {
       console.warn('Notification trigger skipped:', nErr);
+    }
+
+    // 6. Trigger Owner Telegram Business Assistant Alert
+    try {
+      await notifyCashCollection({
+        id: newRequest.id,
+        business_name: newRequest.business_name,
+        customer_name: newRequest.customer_name,
+        customer_phone: newRequest.customer_phone,
+        amount: newRequest.amount,
+        status: newRequest.status,
+        preferred_date: newRequest.preferred_date,
+        remarks: userRemarks,
+      }, 'new_request');
+    } catch (teleErr) {
+      console.warn('[Telegram Business Assistant] Cash collection alert notice:', teleErr);
     }
 
     return NextResponse.json({

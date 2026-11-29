@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { verifyAdminSession } from '@/lib/auth-server';
 import { publishB2BRates } from '@/lib/pricing/b2b-pricing-service';
+import { notifyWholesaleRatesPublished } from '@/lib/telegram/business-assistant';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,6 +31,22 @@ export async function POST(request: Request) {
       adminId,
       customMultipliers,
     });
+
+    // Notify Owner on Telegram Business Assistant (Bot 2)
+    try {
+      await notifyWholesaleRatesPublished({
+        paperRate,
+        effectiveDate,
+        updatedProductsCount: result.updatedCount || 0,
+        sampleItems: (result.updatedProducts || []).map((p: any) => ({
+          name: p.name,
+          price: p.price_b2b,
+          unit: p.unit || 'kg',
+        })),
+      });
+    } catch (teleErr) {
+      console.warn('[Telegram Business Assistant] Wholesale rate alert notice:', teleErr);
+    }
 
     return NextResponse.json(result);
   } catch (err: any) {

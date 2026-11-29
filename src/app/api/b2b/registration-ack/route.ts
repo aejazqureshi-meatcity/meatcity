@@ -3,6 +3,7 @@ import {
   buildRegistrationAckMessage,
   dispatchWhatsAppNotification,
 } from '@/lib/b2b-onboarding/onboarding-service';
+import { notifyNewB2BRegistration } from '@/lib/telegram/business-assistant';
 import { createClient } from '@supabase/supabase-js';
 
 export const dynamic = 'force-dynamic';
@@ -18,7 +19,20 @@ function getServiceClient() {
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { userId, phone, fullName, businessName, hotelName, accountConsent, promoConsent } = body;
+    const {
+      userId,
+      phone,
+      fullName,
+      businessName,
+      hotelName,
+      shopAddress,
+      pincode,
+      dailyKg,
+      accountConsent,
+      creditConsent,
+      promoConsent,
+      marketingConsent,
+    } = body;
 
     if (!userId || !phone) {
       return NextResponse.json({ error: 'Missing userId or phone' }, { status: 400 });
@@ -26,14 +40,16 @@ export async function POST(request: Request) {
 
     const supabase = getServiceClient();
 
-    // 1. Persist consent fields to public.users table if not already populated
+    // 1. Persist 4-way consent fields to public.users table safely
     const consentTimestamp = new Date().toISOString();
     try {
       await supabase
         .from('users')
         .update({
-          whatsapp_account_consent: accountConsent !== false,
+          whatsapp_account_consent: accountConsent === true,
+          whatsapp_credit_consent: creditConsent === true,
           whatsapp_promo_consent: promoConsent === true,
+          whatsapp_marketing_consent: marketingConsent === true,
           whatsapp_consent_timestamp: consentTimestamp,
         })
         .eq('id', userId);
@@ -66,7 +82,7 @@ export async function POST(request: Request) {
 
     // 3. Dispatch WhatsApp Registration Acknowledgement if customer consented
     let whatsappResult = null;
-    if (accountConsent !== false) {
+    if (accountConsent === true) {
       const msgText = buildRegistrationAckMessage({
         fullName: fullName || 'Partner',
         businessName: businessName || hotelName || 'Food Business',
@@ -81,6 +97,27 @@ export async function POST(request: Request) {
         customerName: fullName || 'Partner',
         businessName: businessName || hotelName,
       });
+    }
+
+    // 4. Send Owner Telegram Notification via Business Assistant Bot (Bot 2)
+    try {
+      await notifyNewB2BRegistration({
+        id: userId,
+        business_name: businessName,
+        full_name: fullName,
+        hotel_name: hotelName,
+        phone,
+        shop_address: shopAddress,
+        pincode: pincode,
+        daily_kg: dailyKg,
+        whatsapp_account_consent: accountConsent === true,
+        whatsapp_credit_consent: creditConsent === true,
+        whatsapp_promo_consent: promoConsent === true,
+        whatsapp_marketing_consent: marketingConsent === true,
+        created_at: consentTimestamp,
+      });
+    } catch (teleErr) {
+      console.warn('[Telegram Business Assistant] Registration alert notice:', teleErr);
     }
 
     return NextResponse.json({

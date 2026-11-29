@@ -30,7 +30,8 @@ export async function GET() {
     // 2. Generate formatted WhatsApp rate list
     let broadcastText = '';
     try {
-      broadcastText = await generateWhatsAppRateList();
+      const rateRes = await generateWhatsAppRateList();
+      broadcastText = typeof rateRes === 'string' ? rateRes : (rateRes?.plainText || '');
     } catch (e: any) {
       console.warn('Could not generate WhatsApp rate list:', e.message);
       const rateVal = latestRate?.current_rate || latestRate?.rate_per_kg || 122;
@@ -70,7 +71,8 @@ export async function POST(request: Request) {
 
     let textToSend = customText;
     if (!textToSend) {
-      textToSend = await generateWhatsAppRateList();
+      const rateRes = await generateWhatsAppRateList();
+      textToSend = typeof rateRes === 'string' ? rateRes : (rateRes?.plainText || '');
     }
 
     if (partnerId) {

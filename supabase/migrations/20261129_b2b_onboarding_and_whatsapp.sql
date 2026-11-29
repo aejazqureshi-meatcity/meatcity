@@ -3,8 +3,10 @@
 
 -- 1. Add consent columns to public.users safely
 ALTER TABLE public.users 
-ADD COLUMN IF NOT EXISTS whatsapp_account_consent BOOLEAN DEFAULT true,
+ADD COLUMN IF NOT EXISTS whatsapp_account_consent BOOLEAN DEFAULT false,
+ADD COLUMN IF NOT EXISTS whatsapp_credit_consent BOOLEAN DEFAULT false,
 ADD COLUMN IF NOT EXISTS whatsapp_promo_consent BOOLEAN DEFAULT false,
+ADD COLUMN IF NOT EXISTS whatsapp_marketing_consent BOOLEAN DEFAULT false,
 ADD COLUMN IF NOT EXISTS whatsapp_consent_timestamp TIMESTAMPTZ DEFAULT now();
 
 -- 2. Create b2b_onboarding_logs table for tracking communications

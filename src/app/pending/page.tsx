@@ -16,7 +16,9 @@ interface UserProfile {
   user_type?: string;
   status?: string;
   whatsapp_account_consent?: boolean;
+  whatsapp_credit_consent?: boolean;
   whatsapp_promo_consent?: boolean;
+  whatsapp_marketing_consent?: boolean;
 }
 
 export default function PendingApproval() {
@@ -59,8 +61,10 @@ export default function PendingApproval() {
         fssai_license: dbProfile?.fssai_license || user.user_metadata?.fssai_license || '',
         user_type: dbProfile?.user_type || user.user_metadata?.user_type || 'b2b',
         status: dbProfile?.status || user.user_metadata?.status || 'pending',
-        whatsapp_account_consent: dbProfile?.whatsapp_account_consent ?? (user.user_metadata?.whatsapp_account_consent ?? true),
+        whatsapp_account_consent: dbProfile?.whatsapp_account_consent ?? (user.user_metadata?.whatsapp_account_consent ?? false),
+        whatsapp_credit_consent: dbProfile?.whatsapp_credit_consent ?? (user.user_metadata?.whatsapp_credit_consent ?? false),
         whatsapp_promo_consent: dbProfile?.whatsapp_promo_consent ?? (user.user_metadata?.whatsapp_promo_consent ?? false),
+        whatsapp_marketing_consent: dbProfile?.whatsapp_marketing_consent ?? (user.user_metadata?.whatsapp_marketing_consent ?? false),
       };
 
       setProfile(currentProfile);
@@ -175,11 +179,11 @@ export default function PendingApproval() {
         </div>
 
         <h2 className="text-lg font-black text-text-primary mb-1">
-          {isApproved ? '🎉 Welcome to MeatCity Wholesale!' : 'B2B Partner Registration Received'}
+          {isApproved ? '🎉 Congratulations! Your Wholesale Account is Approved.' : 'B2B Partner Registration Received'}
         </h2>
         <p className="text-xs text-text-secondary leading-relaxed mb-4">
           {isApproved
-            ? 'Your wholesale credentials have been unlocked! Redirecting to the live B2B catalogue...'
+            ? 'Your wholesale credentials have been unlocked! You can now explore daily dynamic chicken rates and place bulk orders.'
             : 'Your wholesale account has been queued for admin verification. Once verified, you will receive full access to daily dynamic wholesale chicken rates and tiered pricing.'}
         </p>
 
@@ -203,30 +207,51 @@ export default function PendingApproval() {
               </div>
             )}
             <div className="flex justify-between">
-              <span className="text-text-secondary">WhatsApp Account Updates:</span>
-              <span className="font-bold text-emerald-500">
-                {profile.whatsapp_account_consent ? '✓ Subscribed' : 'Not Subscribed'}
+              <span className="text-text-secondary">Account & Order Updates:</span>
+              <span className={`font-bold ${profile.whatsapp_account_consent ? 'text-emerald-500' : 'text-text-secondary'}`}>
+                {profile.whatsapp_account_consent ? '✓ Subscribed' : 'Off'}
               </span>
             </div>
             <div className="flex justify-between">
-              <span className="text-text-secondary">Daily Wholesale Rates:</span>
+              <span className="text-text-secondary">Credit & Payment Updates:</span>
+              <span className={`font-bold ${profile.whatsapp_credit_consent ? 'text-emerald-500' : 'text-text-secondary'}`}>
+                {profile.whatsapp_credit_consent ? '✓ Subscribed' : 'Off'}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-text-secondary">Daily Product Rates:</span>
               <span className={`font-bold ${profile.whatsapp_promo_consent ? 'text-gold' : 'text-text-secondary'}`}>
                 {profile.whatsapp_promo_consent ? '✓ Subscribed' : 'Off'}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-text-secondary">Promotions & Offers:</span>
+              <span className={`font-bold ${profile.whatsapp_marketing_consent ? 'text-gold' : 'text-text-secondary'}`}>
+                {profile.whatsapp_marketing_consent ? '✓ Subscribed' : 'Off'}
               </span>
             </div>
           </div>
         )}
 
-        {/* Action Button: Manual Refresh */}
-        <button
-          type="button"
-          onClick={() => checkStatus(true)}
-          disabled={refreshing || isApproved}
-          className="w-full py-3 px-4 rounded-xl bg-surface hover:bg-border/40 text-text-primary border border-border text-xs font-bold flex items-center justify-center gap-2 transition-all active:scale-[0.98]"
-        >
-          <span className={refreshing ? 'animate-spin' : ''}>🔄</span>
-          <span>{refreshing ? 'Checking Approval...' : 'Refresh Status Now'}</span>
-        </button>
+        {/* Action Button: Start Wholesale Ordering or Manual Refresh */}
+        {isApproved ? (
+          <Link
+            href="/"
+            className="w-full py-3.5 bg-primary hover:bg-[#B80000] text-white font-black text-xs uppercase tracking-wider rounded-xl shadow-lg shadow-primary/20 transition-transform active:scale-[0.98] text-center flex items-center justify-center gap-2"
+          >
+            🍗 START WHOLESALE ORDERING
+          </Link>
+        ) : (
+          <button
+            type="button"
+            onClick={() => checkStatus(true)}
+            disabled={refreshing}
+            className="w-full py-3 px-4 rounded-xl bg-surface hover:bg-border/40 text-text-primary border border-border text-xs font-bold flex items-center justify-center gap-2 transition-all active:scale-[0.98]"
+          >
+            <span className={refreshing ? 'animate-spin' : ''}>🔄</span>
+            <span>{refreshing ? 'Checking Approval...' : 'Refresh Status Now'}</span>
+          </button>
+        )}
       </div>
 
       {/* Footer Support Actions */}

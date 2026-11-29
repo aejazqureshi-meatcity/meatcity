@@ -79,7 +79,7 @@ interface Order {
 }
 
 export default function AdminDashboard() {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'approvals' | 'customers' | 'cash-collection' | 'products' | 'categories' | 'orders' | 'deliveries' | 'analytics' | 'settings' | 'payments' | 'pincodes' | 'coupons' | 'reviews' | 'ai-sales' | 'loyalty' | 'daily-rates' | 'b2b-onboarding'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'approvals' | 'customers' | 'cash-collection' | 'products' | 'categories' | 'orders' | 'deliveries' | 'analytics' | 'settings' | 'payments' | 'pincodes' | 'coupons' | 'reviews' | 'ai-sales' | 'loyalty' | 'daily-rates' | 'b2b-onboarding' | 'telegram-assistant'>('dashboard');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const isMountedRef = useRef(false);
 
@@ -87,7 +87,7 @@ export default function AdminDashboard() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const tabParam = params.get('tab');
-    const validTabs = ['dashboard', 'approvals', 'customers', 'cash-collection', 'products', 'categories', 'orders', 'deliveries', 'analytics', 'settings', 'payments', 'pincodes', 'coupons', 'reviews', 'ai-sales', 'loyalty', 'daily-rates', 'b2b-onboarding'];
+    const validTabs = ['dashboard', 'approvals', 'customers', 'cash-collection', 'products', 'categories', 'orders', 'deliveries', 'analytics', 'settings', 'payments', 'pincodes', 'coupons', 'reviews', 'ai-sales', 'loyalty', 'daily-rates', 'b2b-onboarding', 'telegram-assistant'];
     if (tabParam && validTabs.includes(tabParam)) {
       setActiveTab(tabParam as any);
     }
@@ -187,6 +187,31 @@ export default function AdminDashboard() {
     } catch (err: any) {
       showToast(err.message || 'Error approving partner', 'error');
       setApprovingPartners(prev => ({ ...prev, [userId]: { loading: false, error: err.message } }));
+    }
+  };
+
+  // Telegram Business Assistant Bot States
+  const [testingBot, setTestingBot] = useState(false);
+  const [lastBotTestResult, setLastBotTestResult] = useState<string | null>(null);
+  const [selectedTemplateKey, setSelectedTemplateKey] = useState('welcome');
+
+  const handleTestTelegramBot = async () => {
+    setTestingBot(true);
+    try {
+      const res = await fetch('/api/admin/telegram/test', { method: 'POST' });
+      const json = await res.json();
+      if (!res.ok || json.error) {
+        showToast(json.error || 'Test alert failed', 'error');
+        setLastBotTestResult(`Failed: ${json.error}`);
+      } else {
+        showToast('Telegram test alert sent to owner successfully!', 'success');
+        setLastBotTestResult(`Delivered at ${json.timestamp}`);
+      }
+    } catch (err: any) {
+      showToast(err.message || 'Network error testing bot', 'error');
+      setLastBotTestResult(`Error: ${err.message}`);
+    } finally {
+      setTestingBot(false);
     }
   };
 
@@ -830,44 +855,36 @@ export default function AdminDashboard() {
 
     const u = selectedB2BUserForPayment;
     const amount = Number(payAmount);
-    
-    // Recalculate balances
-    const newOutstanding = Math.max(0, (u.outstanding_balance || 0) - amount);
-    const newUsed = Math.max(0, (u.credit_used || 0) - amount);
-    const newAvailable = (u.credit_limit || 50000) - newOutstanding;
 
-    // Build ledger description
-    let desc = '';
-    if (paymentType === 'cash') {
-      desc = `Cash Payment - ${payRemarks || 'Received'}`;
-    } else {
-      desc = `Online Payment - UTR: ${payUtr || 'N/A'} (Bank: ${payBankRef || 'N/A'})`;
+    try {
+      const res = await fetch('/api/admin/b2b/record-payment', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: u.id,
+          amount,
+          paymentType,
+          remarks: payRemarks,
+          utr: payUtr,
+          bankRef: payBankRef,
+          paymentDate: payDate,
+          collectionRequestId: activeProcessingRequestId,
+        }),
+      });
+
+      const json = await res.json();
+      if (!res.ok || json.error) {
+        showToast(json.error || 'Failed to record payment', 'error');
+        return;
+      }
+
+      showToast('Payment recorded and balances updated successfully!', 'success');
+    } catch (payErr: any) {
+      console.error('Record payment error:', payErr);
+      showToast(payErr.message || 'Error recording payment', 'error');
     }
 
-    const ledgerEntry = {
-      date: new Date(payDate).toISOString(),
-      description: desc,
-      debit: 0,
-      credit: amount,
-      balance: newOutstanding
-    };
-
-    const updatedLedger = [...(u.ledger || []), ledgerEntry];
-
-    // Update in mock db
-    await supabase.from('users').update({
-      outstanding_balance: newOutstanding,
-      credit_used: newUsed,
-      credit_available: newAvailable,
-      last_payment_date: payDate,
-      ledger: updatedLedger
-    }).eq('id', targetUser.id);
-
-    // Update cash collection request if active
     if (activeProcessingRequestId) {
-      await supabase.from('cash_collection_requests').update({
-        status: 'Processed'
-      }).eq('id', activeProcessingRequestId);
       setActiveProcessingRequestId(null);
     }
 
@@ -878,8 +895,7 @@ export default function AdminDashboard() {
     setPayUtr('');
     setPayBankRef('');
     
-    alert('Payment collection recorded successfully!');
-    loadData();
+    await loadData();
   };
 
   // Order Actions
@@ -1501,6 +1517,21 @@ export default function AdminDashboard() {
 
           <li className="admin-sidebar-menu-item">
             <div 
+              className={`admin-sidebar-link ${activeTab === 'telegram-assistant' ? 'active' : ''}`}
+              onClick={() => { setActiveTab('telegram-assistant'); setIsSidebarOpen(false); }}
+            >
+              <span className="admin-sidebar-link-left">
+                <span style={{ fontSize: '16px', marginRight: '4px' }}>🤖</span>
+                Telegram Assistant
+              </span>
+              <span className="badge-count" style={{ backgroundColor: '#0088cc', color: 'white', fontWeight: 'bold' }}>
+                BOT
+              </span>
+            </div>
+          </li>
+
+          <li className="admin-sidebar-menu-item">
+            <div 
               className={`admin-sidebar-link ${activeTab === 'customers' ? 'active' : ''}`}
               onClick={() => { setActiveTab('customers'); setIsSidebarOpen(false); }}
             >
@@ -1680,6 +1711,7 @@ export default function AdminDashboard() {
                 {activeTab === 'loyalty' && 'MeatCity Customer Loyalty, Rewards & Retention'}
                 {activeTab === 'approvals' && 'B2B Approvals Queue'}
                 {activeTab === 'b2b-onboarding' && 'B2B Customer Onboarding & WhatsApp Hub'}
+                {activeTab === 'telegram-assistant' && 'MeatCity Telegram Business Assistant'}
                 {activeTab === 'customers' && 'Customer Management'}
                 {activeTab === 'cash-collection' && 'B2B Cash Collection Management'}
                 {activeTab === 'products' && 'Product CRUD Management'}
@@ -1700,6 +1732,7 @@ export default function AdminDashboard() {
                 {activeTab === 'loyalty' && 'Configure points earn & burn rates, 10-stamp digital cards, tier levels, reward vouchers, and customer retention.'}
                 {activeTab === 'approvals' && 'Review and approve wholesale partner credentials.'}
                 {activeTab === 'b2b-onboarding' && 'Manage wholesale partner approvals, WhatsApp consent preferences, daily rate broadcasts, and first-order follow-ups.'}
+                {activeTab === 'telegram-assistant' && 'Configure the owner Telegram Business Assistant bot (@MeatCityBusinessAssistant_bot), notification triggers, credit thresholds, and WhatsApp templates.'}
                 {activeTab === 'customers' && 'Manage B2C consumers and B2B credit accounts.'}
                 {activeTab === 'cash-collection' && 'Review and process wholesale cash pickup requests, verify collected amounts, and update credit balance.'}
                 {activeTab === 'products' && 'Add, edit, adjust stock and configure dynamic price layers.'}
@@ -2072,7 +2105,9 @@ export default function AdminDashboard() {
                       Preview Message:
                     </div>
                     <pre style={{ fontSize: '0.75rem', color: '#DDD', whiteSpace: 'pre-wrap', fontFamily: 'inherit' }}>
-                      {rateBroadcastData?.broadcastText || 'Loading latest dynamic paper rate message...'}
+                      {typeof rateBroadcastData?.broadcastText === 'string'
+                        ? rateBroadcastData.broadcastText
+                        : (rateBroadcastData?.broadcastText as any)?.plainText || 'Loading latest dynamic paper rate message...'}
                     </pre>
                   </div>
 
@@ -2122,7 +2157,9 @@ export default function AdminDashboard() {
                       Follow-up Reminder Template:
                     </div>
                     <pre style={{ fontSize: '0.75rem', color: '#DDD', whiteSpace: 'pre-wrap', fontFamily: 'inherit' }}>
-                      {firstOrderReminders[0]?.reminderMessage || '*MEATCITY WHOLESALE — MORNING DISPATCH REMINDER* ⏰\nApproved ₹50,000 credit limit ready. Order before 10:00 PM for 6:00 AM delivery: https://www.meatcity.in/login?redirect=/'}
+                      {typeof firstOrderReminders[0]?.reminderMessage === 'string'
+                        ? firstOrderReminders[0].reminderMessage
+                        : (firstOrderReminders[0]?.reminderMessage as any)?.plainText || '*MEATCITY WHOLESALE — MORNING DISPATCH REMINDER* ⏰\nApproved ₹50,000 credit limit ready. Order before 10:00 PM for 6:00 AM delivery: https://www.meatcity.in/login?redirect=/'}
                     </pre>
                   </div>
 
@@ -2246,6 +2283,295 @@ export default function AdminDashboard() {
                       })}
                     </tbody>
                   </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Tab 2.7: Telegram Business Assistant (Bot 2) */}
+          {activeTab === 'telegram-assistant' && (
+            <div className="space-y-6 w-full max-w-full overflow-hidden">
+              {/* Bot Identity & Connection Card */}
+              <div className="admin-section-card" style={{ border: '1px solid rgba(0, 136, 204, 0.3)', background: 'linear-gradient(180deg, rgba(0, 136, 204, 0.05) 0%, rgba(18, 18, 18, 0.95) 100%)' }}>
+                <div className="admin-section-header" style={{ marginBottom: '1.25rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                    <div style={{ width: '42px', height: '42px', borderRadius: '12px', backgroundColor: '#0088cc', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.3rem' }}>
+                      🤖
+                    </div>
+                    <div>
+                      <h2 className="admin-section-title" style={{ color: '#FFF', fontSize: '1.1rem' }}>
+                        MeatCity Business Assistant (Bot 2)
+                      </h2>
+                      <div style={{ fontSize: '0.8rem', color: '#888', marginTop: '0.15rem' }}>
+                        Dedicated Owner Bot for B2B Onboarding, Credit Limits, Balances & Cash Collections
+                      </div>
+                    </div>
+                  </div>
+                  <span className="badge-count" style={{ backgroundColor: '#10B981', color: '#000', fontWeight: 'bold' }}>
+                    🟢 Bot Active
+                  </span>
+                </div>
+
+                <div className="admin-grid-3" style={{ marginBottom: '1.25rem' }}>
+                  <div style={{ backgroundColor: '#0E0E0E', border: '1px solid #222', borderRadius: '10px', padding: '0.85rem' }}>
+                    <div style={{ fontSize: '0.75rem', color: '#888', textTransform: 'uppercase', fontWeight: 'bold' }}>Bot Username</div>
+                    <div style={{ fontSize: '0.95rem', fontWeight: 'bold', color: '#0088cc', marginTop: '0.25rem' }}>@MeatCityBusinessAssistant_bot</div>
+                    <div style={{ fontSize: '0.75rem', color: '#666', marginTop: '0.2rem' }}>Separate from Order Alerts Bot</div>
+                  </div>
+                  <div style={{ backgroundColor: '#0E0E0E', border: '1px solid #222', borderRadius: '10px', padding: '0.85rem' }}>
+                    <div style={{ fontSize: '0.75rem', color: '#888', textTransform: 'uppercase', fontWeight: 'bold' }}>Authorized Owner Chat</div>
+                    <div style={{ fontSize: '0.95rem', fontWeight: 'bold', color: '#FFF', marginTop: '0.25rem' }}>ID: 708951705 (Aijaz Qureshi)</div>
+                    <div style={{ fontSize: '0.75rem', color: '#10B981', marginTop: '0.2rem' }}>✓ Secure Server-side Verification</div>
+                  </div>
+                  <div style={{ backgroundColor: '#0E0E0E', border: '1px solid #222', borderRadius: '10px', padding: '0.85rem' }}>
+                    <div style={{ fontSize: '0.75rem', color: '#888', textTransform: 'uppercase', fontWeight: 'bold' }}>WhatsApp Dispatch Mode</div>
+                    <div style={{ fontSize: '0.95rem', fontWeight: 'bold', color: 'var(--color-gold)', marginTop: '0.25rem' }}>Manual Click-to-Chat (₹0 Cost)</div>
+                    <div style={{ fontSize: '0.75rem', color: '#666', marginTop: '0.2rem' }}>Zero API or recurring charges</div>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center', paddingTop: '1rem', borderTop: '1px solid rgba(255, 255, 255, 0.08)' }}>
+                  <button
+                    onClick={handleTestTelegramBot}
+                    disabled={testingBot}
+                    className="admin-btn admin-btn-success"
+                    style={{ fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '0.4rem', backgroundColor: '#0088cc', color: '#FFF' }}
+                  >
+                    <span>🔔</span> {testingBot ? 'Dispatching Ping...' : 'Send Test Notification to Owner'}
+                  </button>
+
+                  <a
+                    href="https://t.me/MeatCityBusinessAssistant_bot"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="admin-btn admin-btn-secondary"
+                    style={{ fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '0.4rem', textDecoration: 'none' }}
+                  >
+                    <span>💬</span> Open Bot on Telegram
+                  </a>
+
+                  {lastBotTestResult && (
+                    <span style={{ fontSize: '0.8rem', color: lastBotTestResult.startsWith('Delivered') ? '#10B981' : '#EF4444' }}>
+                      {lastBotTestResult}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Notification Triggers & Thresholds */}
+              <div className="admin-grid-2">
+                {/* Column 1: Active Alert Events */}
+                <div className="admin-section-card">
+                  <h2 className="admin-section-title" style={{ marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                    <span>⚡</span> Monitored Business Events
+                  </h2>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                    {[
+                      { title: 'New B2B Customer Registration', desc: 'Triggers immediately upon wholesale signup with Welcome WhatsApp button' },
+                      { title: 'B2B Account Approved', desc: 'Triggers when admin activates partner; provides Approval Greeting WhatsApp button' },
+                      { title: 'Low Credit Alert (≤ 20% Available)', desc: 'Alerts owner when credit drops below threshold; includes live statement link' },
+                      { title: 'Credit Limit Exhausted (₹0 Available)', desc: 'High-priority alert; prepares payment request before further orders' },
+                      { title: 'New Cash Collection Request', desc: 'Alerts owner when customer requests physical cash pickup' },
+                      { title: 'Wholesale Payment Recorded', desc: 'Confirms balance update and generates WhatsApp receipt for customer' },
+                      { title: 'Daily Wholesale Rates Published', desc: 'Alerts owner of new published selling rates with 1-click customer broadcast' },
+                      { title: '24h First-Order Follow-up', desc: 'Alerts owner about approved accounts with 0 orders and promotional consent' },
+                      { title: 'Daily Morning Summary (9:00 AM IST)', desc: 'Consolidated report: balances, due payments, pending applications, collections' },
+                    ].map((ev, idx) => (
+                      <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', padding: '0.6rem 0.8rem', backgroundColor: '#0E0E0E', borderRadius: '8px', border: '1px solid rgba(255, 255, 255, 0.05)' }}>
+                        <div>
+                          <div style={{ fontSize: '0.82rem', fontWeight: 'bold', color: '#FFF' }}>{ev.title}</div>
+                          <div style={{ fontSize: '0.72rem', color: '#888', marginTop: '0.15rem' }}>{ev.desc}</div>
+                        </div>
+                        <span style={{ fontSize: '0.75rem', fontWeight: 'bold', color: '#10B981', backgroundColor: 'rgba(16, 185, 129, 0.1)', padding: '0.2rem 0.5rem', borderRadius: '6px', border: '1px solid rgba(16, 185, 129, 0.25)', flexShrink: 0 }}>
+                          Active ✓
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Column 2: Thresholds & Parameters */}
+                <div className="admin-section-card">
+                  <h2 className="admin-section-title" style={{ marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                    <span>⚙️</span> Configured Operational Parameters
+                  </h2>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                    <div style={{ backgroundColor: '#0E0E0E', border: '1px solid #222', borderRadius: '10px', padding: '1rem' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <div>
+                          <strong style={{ fontSize: '0.85rem', color: '#FFF' }}>Low Credit Alert Threshold</strong>
+                          <div style={{ fontSize: '0.75rem', color: '#888', marginTop: '0.2rem' }}>Triggers Telegram warning when available credit falls to or below:</div>
+                        </div>
+                        <span style={{ fontSize: '1rem', fontWeight: 'bold', color: 'var(--color-gold)' }}>20%</span>
+                      </div>
+                    </div>
+
+                    <div style={{ backgroundColor: '#0E0E0E', border: '1px solid #222', borderRadius: '10px', padding: '1rem' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <div>
+                          <strong style={{ fontSize: '0.85rem', color: '#FFF' }}>First Order Follow-up Delay</strong>
+                          <div style={{ fontSize: '0.75rem', color: '#888', marginTop: '0.2rem' }}>Generates reminder for approved accounts with 0 trial orders after:</div>
+                        </div>
+                        <span style={{ fontSize: '1rem', fontWeight: 'bold', color: '#FFF' }}>24 Hours</span>
+                      </div>
+                    </div>
+
+                    <div style={{ backgroundColor: '#0E0E0E', border: '1px solid #222', borderRadius: '10px', padding: '1rem' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <div>
+                          <strong style={{ fontSize: '0.85rem', color: '#FFF' }}>Inactive Customer Follow-up</strong>
+                          <div style={{ fontSize: '0.75rem', color: '#888', marginTop: '0.2rem' }}>Suggests gentle follow-up if active customer places no order for:</div>
+                        </div>
+                        <span style={{ fontSize: '1rem', fontWeight: 'bold', color: '#FFF' }}>7 Days</span>
+                      </div>
+                    </div>
+
+                    <div style={{ backgroundColor: '#0E0E0E', border: '1px solid #222', borderRadius: '10px', padding: '1rem' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <div>
+                          <strong style={{ fontSize: '0.85rem', color: '#FFF' }}>Financial Cooldown Period</strong>
+                          <div style={{ fontSize: '0.75rem', color: '#888', marginTop: '0.2rem' }}>Suppresses duplicate low-credit reminders for the same account within:</div>
+                        </div>
+                        <span style={{ fontSize: '1rem', fontWeight: 'bold', color: '#FFF' }}>24 Hours</span>
+                      </div>
+                    </div>
+
+                    <div style={{ backgroundColor: '#0E0E0E', border: '1px solid #222', borderRadius: '10px', padding: '1rem' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <div>
+                          <strong style={{ fontSize: '0.85rem', color: '#FFF' }}>Daily Summary Timing</strong>
+                          <div style={{ fontSize: '0.75rem', color: '#888', marginTop: '0.2rem' }}>Morning automated consolidated business status dispatch:</div>
+                        </div>
+                        <span style={{ fontSize: '1rem', fontWeight: 'bold', color: '#10B981' }}>9:00 AM IST</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Template Previews Section */}
+              <div className="admin-section-card">
+                <div className="admin-section-header" style={{ marginBottom: '1rem' }}>
+                  <h2 className="admin-section-title">WhatsApp Click-to-Chat Message Templates</h2>
+                  <span style={{ fontSize: '0.75rem', color: '#888' }}>Owner reviews & manually sends each message via WhatsApp</span>
+                </div>
+
+                <div style={{ display: 'flex', gap: '0.5rem', overflowX: 'auto', paddingBottom: '0.5rem', marginBottom: '1rem' }}>
+                  {[
+                    { key: 'welcome', label: '1. Welcome Registration' },
+                    { key: 'approval', label: '2. Account Approval' },
+                    { key: 'low_credit', label: '3. Low Credit Reminder' },
+                    { key: 'credit_exhausted', label: '4. Credit Exhausted' },
+                    { key: 'statement', label: '5. Balance Statement' },
+                    { key: 'payment_ack', label: '6. Payment Received' },
+                    { key: 'first_order', label: '7. First Order Follow-up' },
+                  ].map(t => (
+                    <button
+                      key={t.key}
+                      onClick={() => setSelectedTemplateKey(t.key)}
+                      className={`admin-btn ${selectedTemplateKey === t.key ? 'admin-btn-primary' : 'admin-btn-secondary'}`}
+                      style={{ fontSize: '0.75rem', whiteSpace: 'nowrap' }}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div style={{ backgroundColor: '#0A0A0A', border: '1px solid #222', borderRadius: '10px', padding: '1.25rem' }}>
+                  <pre style={{ fontSize: '0.8rem', color: '#DDD', whiteSpace: 'pre-wrap', fontFamily: 'inherit', lineHeight: '1.6' }}>
+                    {selectedTemplateKey === 'welcome' &&
+`Hello [Owner Name]!
+
+Greetings from MeatCity — Meat that matters.
+
+Thank you for registering [Business Name] as our wholesale business partner.
+Your application has been received and is currently under review by our Turbhe Hub desk.
+
+We will notify you once your account is approved.
+
+Looking forward to serving your business!
+
+Team MeatCity — Turbhe Hub, Navi Mumbai
++91 79776 30912`}
+                    {selectedTemplateKey === 'approval' &&
+`Congratulations [Owner Name]!
+
+Welcome to the MeatCity Business Family.
+Your wholesale account for [Business Name] has been successfully approved.
+
+You can now explore our wholesale products, check the latest published prices and place your orders online:
+
+https://www.meatcity.in/login?redirect=/
+
+We look forward to building a successful and long-term business relationship with you.
+
+MeatCity — Meat that matters.`}
+                    {selectedTemplateKey === 'low_credit' &&
+`Hello [Owner Name]!
+
+Greetings from MeatCity.
+
+This is a friendly update regarding your wholesale credit account:
+• Credit Limit: ₹[Credit Limit]
+• Utilized Credit: ₹[Used Credit]
+• Available Credit: ₹[Available Credit]
+• Outstanding Balance: ₹[Outstanding Balance]
+
+We kindly request you to arrange a payment to maintain sufficient credit for your upcoming orders.
+
+Thank you for your continued support.
+Team MeatCity`}
+                    {selectedTemplateKey === 'credit_exhausted' &&
+`Hello [Owner Name]!
+
+Greetings from MeatCity.
+
+This is an important update regarding your wholesale account for [Business Name]:
+Your credit limit of ₹[Credit Limit] is currently fully utilized with an outstanding balance of ₹[Outstanding Balance].
+
+To ensure smooth delivery of your next order, please arrange a payment settlement today.
+Pay or review statement: https://www.meatcity.in/login?redirect=/
+
+Thank you,
+Team MeatCity`}
+                    {selectedTemplateKey === 'statement' &&
+`Hello [Owner Name]!
+
+Greetings from MeatCity.
+
+Please find your current wholesale account summary:
+• Business: [Business Name]
+• Outstanding Balance: ₹[Outstanding Balance]
+• Available Credit: ₹[Available Credit]
+• Statement Date: [Current Date] IST
+
+Kindly review your account and let us know if you require any clarification.
+Thank you for your continued business.
+Team MeatCity`}
+                    {selectedTemplateKey === 'payment_ack' &&
+`Hello [Owner Name]!
+
+Thank you for your payment of ₹[Payment Amount].
+
+Your payment has been successfully recorded in your MeatCity wholesale account.
+• Updated Outstanding Balance: ₹[Updated Balance]
+• Available Credit: ₹[Updated Credit]
+
+We appreciate your timely payment and continued business.
+Team MeatCity`}
+                    {selectedTemplateKey === 'first_order' &&
+`Hello [Owner Name]!
+
+Hope you are doing well.
+Your MeatCity wholesale account for [Business Name] is ready with an approved ₹50,000 credit line.
+
+Have you had a chance to explore our latest wholesale cuts and prices?
+You can start with your trial order here:
+https://www.meatcity.in/login?redirect=/
+
+Looking forward to serving your business.
+Team MeatCity`}
+                  </pre>
                 </div>
               </div>
             </div>

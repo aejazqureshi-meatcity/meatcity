@@ -22,8 +22,10 @@ export default function RegisterB2B() {
   });
   
   const [agreed, setAgreed] = useState(false);
-  const [whatsappAccountConsent, setWhatsappAccountConsent] = useState(true);
+  const [whatsappAccountConsent, setWhatsappAccountConsent] = useState(false);
+  const [whatsappCreditConsent, setWhatsappCreditConsent] = useState(false);
   const [whatsappPromoConsent, setWhatsappPromoConsent] = useState(false);
+  const [whatsappMarketingConsent, setWhatsappMarketingConsent] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const router = useRouter();
@@ -87,7 +89,9 @@ export default function RegisterB2B() {
           credit_used: 0,
           ledger: [],
           whatsapp_account_consent: whatsappAccountConsent,
+          whatsapp_credit_consent: whatsappCreditConsent,
           whatsapp_promo_consent: whatsappPromoConsent,
+          whatsapp_marketing_consent: whatsappMarketingConsent,
           whatsapp_consent_timestamp: consentTimestamp,
         }
       }
@@ -99,7 +103,7 @@ export default function RegisterB2B() {
       return;
     }
 
-    // Trigger Registration Acknowledgement in background (In-app + WhatsApp)
+    // Trigger Registration Acknowledgement in background (In-app + WhatsApp + Telegram Assistant)
     if (data.user?.id) {
       try {
         fetch('/api/b2b/registration-ack', {
@@ -111,8 +115,13 @@ export default function RegisterB2B() {
             fullName: formData.fullName,
             businessName: formData.businessName,
             hotelName: formData.hotelName,
+            shopAddress: formData.businessAddress,
+            pincode: cleanPincode,
+            dailyKg: formData.monthlyEstimate,
             accountConsent: whatsappAccountConsent,
+            creditConsent: whatsappCreditConsent,
             promoConsent: whatsappPromoConsent,
+            marketingConsent: whatsappMarketingConsent,
           }),
         }).catch(err => console.warn('Registration acknowledgement background notice:', err));
       } catch (ackErr) {
@@ -288,15 +297,47 @@ export default function RegisterB2B() {
           <div className="flex items-start gap-2.5 pt-2 border-t border-white/5">
             <input
               type="checkbox"
+              id="whatsappCreditConsent"
+              checked={whatsappCreditConsent}
+              onChange={(e) => setWhatsappCreditConsent(e.target.checked)}
+              className="mt-0.5 w-4 h-4 accent-gold rounded cursor-pointer shrink-0"
+            />
+            <label htmlFor="whatsappCreditConsent" className="text-xs text-text-primary leading-snug cursor-pointer select-none">
+              <span className="font-bold text-white">Credit & Payment Account Updates</span>
+              <span className="block text-[11px] text-text-secondary mt-0.5">
+                Receive monthly credit statements, payment acknowledgements, and balance confirmations.
+              </span>
+            </label>
+          </div>
+
+          <div className="flex items-start gap-2.5 pt-2 border-t border-white/5">
+            <input
+              type="checkbox"
               id="whatsappPromoConsent"
               checked={whatsappPromoConsent}
               onChange={(e) => setWhatsappPromoConsent(e.target.checked)}
               className="mt-0.5 w-4 h-4 accent-gold rounded cursor-pointer shrink-0"
             />
             <label htmlFor="whatsappPromoConsent" className="text-xs text-text-primary leading-snug cursor-pointer select-none">
-              <span className="font-bold text-white">Daily Wholesale Paper Rates (Optional)</span>
+              <span className="font-bold text-white">Daily Wholesale Product Rates (Optional)</span>
               <span className="block text-[11px] text-text-secondary mt-0.5">
-                Receive daily morning published chicken paper rates and volume discounts. You may unsubscribe anytime.
+                Receive daily morning published wholesale product selling rates for your kitchen cuts. Unsubscribe anytime.
+              </span>
+            </label>
+          </div>
+
+          <div className="flex items-start gap-2.5 pt-2 border-t border-white/5">
+            <input
+              type="checkbox"
+              id="whatsappMarketingConsent"
+              checked={whatsappMarketingConsent}
+              onChange={(e) => setWhatsappMarketingConsent(e.target.checked)}
+              className="mt-0.5 w-4 h-4 accent-gold rounded cursor-pointer shrink-0"
+            />
+            <label htmlFor="whatsappMarketingConsent" className="text-xs text-text-primary leading-snug cursor-pointer select-none">
+              <span className="font-bold text-white">Promotional Offers & Follow-ups (Optional)</span>
+              <span className="block text-[11px] text-text-secondary mt-0.5">
+                Receive seasonal discounts, festive festival specials, and bulk trial order assistance.
               </span>
             </label>
           </div>
