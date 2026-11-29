@@ -75,22 +75,23 @@ export function buildAccountApprovalMessage(data: {
 }): string {
   const name = data.fullName.trim() || 'Partner';
   const biz = data.businessName.trim() || 'Food Business';
-  const credit = (data.creditLimit || 50000).toLocaleString('en-IN');
+  const creditLimit = data.creditLimit && data.creditLimit > 0 ? data.creditLimit : 2500;
+  const credit = creditLimit.toLocaleString('en-IN');
 
   return (
     `*🍗 WELCOME TO MEATCITY WHOLESALE!* 🎉\n\n` +
     `Dear ${name} (*${biz}*),\n\n` +
     `Congratulations! Your MeatCity B2B Wholesale Partner account has been *APPROVED*.\n\n` +
     `*Your Wholesale Benefits:* \n` +
-    `• Daily Wholesale Paper-Rate Pricing Unlocked\n` +
-    `• Verified 30-Day Credit Line: *₹${credit}*\n` +
-    `• 100% Fresh Morning Cuts & Halal Certified\n` +
-    `• Morning Express Delivery: *6:00 AM – 8:00 AM*\n` +
-    `• Afternoon Batch: *4:00 PM – 6:00 PM*\n\n` +
+    `• Daily Wholesale Pricing Unlocked\n` +
+    `• Approved Wholesale Credit Line: *₹${credit}*\n` +
+    `• 100% Fresh Batch Cuts & Halal Certified\n` +
+    `• Express Delivery Across Navi Mumbai\n\n` +
     `👉 *Open Wholesale Catalogue Now:*\n` +
     `https://www.meatcity.in/login?redirect=/\n\n` +
-    `_Log in with your registered email (${data.email}) to order wholesale online._\n\n` +
-    `For custom cuts or bulk orders above 100kg, reply directly or call our Turbhe Hub desk at *+91 79776 30912*.`
+    `_Log in with your registered email (${data.email}) to place your wholesale order online._\n\n` +
+    `For custom cuts or bulk orders, reply directly or call our Turbhe Hub desk at *+91 79776 30912*.\n\n` +
+    `MeatCity — Meat that matters.`
   );
 }
 
@@ -102,16 +103,17 @@ export function buildFirstOrderReminderMessage(data: {
   const biz = data.businessName.trim() || 'Your Restaurant';
 
   return (
-    `*MEATCITY WHOLESALE — MORNING DISPATCH REMINDER* ⏰\n\n` +
+    `*MEATCITY WHOLESALE — FIRST ORDER REMINDER* 🍗\n\n` +
     `Hello ${name},\n\n` +
-    `Your wholesale partner account for *${biz}* is active with an approved *₹50,000 credit limit*.\n\n` +
-    `We noticed you haven't placed your first trial order yet. Tomorrow morning's batch is now being prepared at our Turbhe Hub:\n\n` +
+    `Your wholesale partner account for *${biz}* is active and ready.\n\n` +
+    `We noticed you haven't placed your first trial order yet. Fresh daily batch cuts are prepared every morning at our Turbhe Hub:\n\n` +
     `✓ Whole Chicken (Standard / Skinless)\n` +
     `✓ Boneless Breast & Curry Cuts\n` +
     `✓ Leg & Thigh Special Cuts\n\n` +
-    `👉 *Order by 10:00 PM for 6:00 AM Delivery:*\n` +
+    `👉 *Explore Wholesale Cuts & Order Online:*\n` +
     `https://www.meatcity.in/login?redirect=/\n\n` +
-    `Need a custom sample cut? Reply here to connect with our Turbhe dispatch manager.`
+    `Need a custom sample cut? Reply here to connect with our Turbhe dispatch desk.\n\n` +
+    `MeatCity — Meat that matters.`
   );
 }
 
@@ -237,8 +239,8 @@ export async function approveB2BPartnerAccount(userId: string, approvedBy: strin
     .from('users')
     .update({
       status: 'active',
-      credit_limit: user.credit_limit || 50000,
-      credit_available: user.credit_available || 50000,
+      credit_limit: user.credit_limit || 2500,
+      credit_available: user.credit_available !== undefined && user.credit_available !== null ? user.credit_available : (user.credit_limit || 2500),
       credit_used: user.credit_used || 0,
       outstanding_balance: user.outstanding_balance || 0,
       payment_due_date: user.payment_due_date || dueStr,
@@ -283,7 +285,7 @@ export async function approveB2BPartnerAccount(userId: string, approvedBy: strin
       fullName: user.full_name || 'Partner',
       businessName: user.business_name || user.hotel_name || '',
       email: user.email,
-      creditLimit: user.credit_limit || 50000,
+      creditLimit: user.credit_limit || 2500,
     });
 
     whatsappStatus = await dispatchWhatsAppNotification({
@@ -300,7 +302,7 @@ export async function approveB2BPartnerAccount(userId: string, approvedBy: strin
       fullName: user.full_name || 'Partner',
       businessName: user.business_name || user.hotel_name || '',
       email: user.email,
-      creditLimit: user.credit_limit || 50000,
+      creditLimit: user.credit_limit || 2500,
     });
     whatsappStatus = {
       success: true,

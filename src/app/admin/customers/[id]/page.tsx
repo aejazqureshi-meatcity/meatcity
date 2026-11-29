@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
+import { WhatsAppMessageDialog, CustomerForWhatsApp, WhatsAppMessageType } from '@/components/admin/WhatsAppMessageDialog';
 
 interface UserProfile {
   id: string;
@@ -68,8 +69,13 @@ export default function CustomerDetailPage() {
 
   // Credit limit adjustment modal
   const [showLimitModal, setShowLimitModal] = useState(false);
-  const [newLimit, setNewLimit] = useState<number>(50000);
+  const [newLimit, setNewLimit] = useState<number>(2500);
   const [isUpdatingLimit, setIsUpdatingLimit] = useState(false);
+
+  // Unified WhatsApp Dialog state
+  const [whatsAppModalOpen, setWhatsAppModalOpen] = useState(false);
+  const [whatsAppType, setWhatsAppType] = useState<WhatsAppMessageType>('welcome');
+  const [selectedCashForWhatsApp, setSelectedCashForWhatsApp] = useState<any | null>(null);
 
   // Record payment modal
   const [showPaymentModal, setShowPaymentModal] = useState(false);
@@ -305,6 +311,17 @@ export default function CustomerDetailPage() {
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            onClick={() => {
+              setWhatsAppType((customer.outstanding_balance || 0) > 0 ? 'balance_statement' : 'account_approval');
+              setSelectedCashForWhatsApp(null);
+              setWhatsAppModalOpen(true);
+            }}
+            className="px-3 py-1.5 bg-[#25D366] hover:bg-[#20ba59] text-black font-black text-xs uppercase tracking-wider rounded-lg shadow-sm flex items-center gap-1.5 transition-transform active:scale-95"
+            title="Send WhatsApp Message (11 Types)"
+          >
+            <span>💬</span> Send WhatsApp
+          </button>
           <button
             onClick={() => {
               setPayAmount(customer.outstanding_balance || 0);
@@ -612,15 +629,27 @@ export default function CustomerDetailPage() {
                 </h3>
                 <p className="text-[11px] text-gray-400 mt-0.5">Authoritative audit trail of wholesale debits & payments</p>
               </div>
-              <button
-                onClick={() => {
-                  setPayAmount(customer.outstanding_balance || 0);
-                  setShowPaymentModal(true);
-                }}
-                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-lg"
-              >
-                + Record Entry
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => {
+                    setWhatsAppType('balance_statement');
+                    setSelectedCashForWhatsApp(null);
+                    setWhatsAppModalOpen(true);
+                  }}
+                  className="px-3 py-1.5 bg-[#25D366] hover:bg-[#20ba59] text-black font-bold text-xs rounded-lg flex items-center gap-1.5"
+                >
+                  <span>💬</span> Send Statement
+                </button>
+                <button
+                  onClick={() => {
+                    setPayAmount(customer.outstanding_balance || 0);
+                    setShowPaymentModal(true);
+                  }}
+                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-lg"
+                >
+                  + Record Entry
+                </button>
+              </div>
             </div>
 
             <div className="overflow-x-auto">
@@ -708,20 +737,33 @@ export default function CustomerDetailPage() {
                         </span>
                       </td>
                       <td className="p-3.5 text-right">
-                        {req.status === 'Pending' ? (
+                        <div className="flex items-center justify-end gap-1.5">
                           <button
                             onClick={() => {
-                              setPayAmount(req.amount);
-                              setPayRemarks(`Settlement for Request #${req.id}`);
-                              setShowPaymentModal(true);
+                              setSelectedCashForWhatsApp(req);
+                              setWhatsAppType('cash_collection');
+                              setWhatsAppModalOpen(true);
                             }}
-                            className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-bold text-[11px]"
+                            className="px-2 py-1 bg-[#25D366] hover:bg-[#20ba59] text-black rounded font-bold text-[11px]"
+                            title="Send WhatsApp update on this collection"
                           >
-                            Collect & Settle 💵
+                            💬 Update
                           </button>
-                        ) : (
-                          <span className="text-gray-500 text-[11px]">Completed ✓</span>
-                        )}
+                          {req.status === 'Pending' ? (
+                            <button
+                              onClick={() => {
+                                setPayAmount(req.amount);
+                                setPayRemarks(`Settlement for Request #${req.id}`);
+                                setShowPaymentModal(true);
+                              }}
+                              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-bold text-[11px]"
+                            >
+                              Collect & Settle 💵
+                            </button>
+                          ) : (
+                            <span className="text-gray-500 text-[11px]">Completed ✓</span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -882,6 +924,50 @@ export default function CustomerDetailPage() {
           </div>
         </div>
       )}
+
+      {/* Unified WhatsApp Dialog */}
+      <WhatsAppMessageDialog
+        isOpen={whatsAppModalOpen}
+        onClose={() => {
+          setWhatsAppModalOpen(false);
+          setSelectedCashForWhatsApp(null);
+        }}
+        customer={customer ? {
+          id: customer.id,
+          full_name: customer.full_name || customer.name,
+          business_name: customer.business_name,
+          phone: customer.phone || customer.mobile,
+          email: customer.email,
+          status: customer.status,
+          credit_limit: customer.credit_limit || 2500,
+          credit_used: customer.credit_used,
+          credit_available: customer.credit_available,
+          outstanding_balance: customer.outstanding_balance || 0,
+          payment_due_date: customer.payment_due_date,
+          last_payment_date: customer.last_payment_date,
+          last_payment_amount: ledgerEntries.filter((e: any) => Number(e.credit) > 0)[0]?.credit,
+          order_count: orders.length,
+          total_spend: totalPurchases,
+          whatsapp_account_consent: (customer as any).whatsapp_account_consent,
+          whatsapp_credit_consent: (customer as any).whatsapp_credit_consent,
+          whatsapp_promo_consent: (customer as any).whatsapp_promo_consent,
+          whatsapp_marketing_consent: (customer as any).whatsapp_marketing_consent,
+          cash_collection_request: selectedCashForWhatsApp ? {
+            id: selectedCashForWhatsApp.id,
+            amount: selectedCashForWhatsApp.amount,
+            status: selectedCashForWhatsApp.status,
+            preferred_date: selectedCashForWhatsApp.preferred_date,
+            remarks: selectedCashForWhatsApp.remarks,
+          } : (collectionRequests[0] ? {
+            id: collectionRequests[0].id,
+            amount: collectionRequests[0].amount,
+            status: collectionRequests[0].status,
+            preferred_date: collectionRequests[0].preferred_date,
+            remarks: collectionRequests[0].remarks,
+          } : undefined),
+        } : null}
+        initialMessageType={whatsAppType}
+      />
     </div>
   );
 }

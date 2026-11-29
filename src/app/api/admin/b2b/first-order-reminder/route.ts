@@ -24,12 +24,12 @@ export async function GET() {
   try {
     const supabase = getServiceClient();
 
-    // 1. Fetch active B2B partners
+    // 1. Fetch active B2B partners safely
     const { data: partners, error } = await supabase
       .from('users')
-      .select('id, full_name, business_name, phone, email, status, created_at, whatsapp_promo_consent')
+      .select('*')
       .eq('user_type', 'b2b')
-      .eq('status', 'active');
+      .in('status', ['active', 'approved']);
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
@@ -38,9 +38,9 @@ export async function GET() {
     // 2. Fetch all orders to identify which partners haven't placed an order yet
     const { data: orders } = await supabase
       .from('orders')
-      .select('customer_id');
+      .select('customer_id, user_id');
 
-    const customerWithOrders = new Set((orders || []).map(o => o.customer_id).filter(Boolean));
+    const customerWithOrders = new Set((orders || []).map(o => o.customer_id || o.user_id).filter(Boolean));
 
     const now = new Date();
     const eligiblePartners = (partners || [])

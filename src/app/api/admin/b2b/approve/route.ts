@@ -46,7 +46,7 @@ export async function POST(request: Request) {
           business_name: result.user?.business_name,
           full_name: result.user?.full_name,
           phone: result.user?.phone,
-          credit_limit: result.user?.credit_limit || creditLimit || 50000,
+          credit_limit: result.user?.credit_limit || creditLimit || 2500,
         });
       } catch (teleErr) {
         console.warn('[Telegram Business Assistant] Approval alert notice:', teleErr);

@@ -6,6 +6,7 @@ import SalesAgentRoot from '@/components/admin/sales/SalesAgentRoot';
 import LoyaltyRoot from '@/components/admin/loyalty/LoyaltyRoot';
 import DailyRateManager from '@/components/admin/pricing/DailyRateManager';
 import AdminErrorBoundary from '@/components/admin/AdminErrorBoundary';
+import { WhatsAppMessageDialog, CustomerForWhatsApp, WhatsAppMessageType } from '@/components/admin/WhatsAppMessageDialog';
 
 interface Product {
   id: string;
@@ -146,6 +147,49 @@ export default function AdminDashboard() {
   } | null>(null);
   const [firstOrderReminders, setFirstOrderReminders] = useState<any[]>([]);
   const [approvingPartners, setApprovingPartners] = useState<Record<string, { loading: boolean; clickUrl?: string; error?: string }>>({});
+
+  // Unified WhatsApp Message Dialog States
+  const [whatsAppModalOpen, setWhatsAppModalOpen] = useState(false);
+  const [selectedCustomerForWhatsApp, setSelectedCustomerForWhatsApp] = useState<CustomerForWhatsApp | null>(null);
+  const [initialWhatsAppType, setInitialWhatsAppType] = useState<WhatsAppMessageType>('welcome');
+
+  const openWhatsAppModal = (customer: any, type: WhatsAppMessageType = 'welcome', extra?: any) => {
+    if (!customer) return;
+    const limit = Number(customer.credit_limit) || 2500;
+    const balance = Number(customer.outstanding_balance) || 0;
+    const avail = customer.credit_available !== undefined && customer.credit_available !== null
+      ? Number(customer.credit_available)
+      : Math.max(0, limit - balance);
+    const used = customer.credit_used !== undefined && customer.credit_used !== null
+      ? Number(customer.credit_used)
+      : Math.max(0, limit - avail);
+
+    setSelectedCustomerForWhatsApp({
+      id: customer.id,
+      full_name: customer.full_name || customer.name || '',
+      business_name: customer.business_name || customer.hotel_name || '',
+      hotel_name: customer.hotel_name,
+      phone: customer.phone || customer.mobile || '',
+      email: customer.email,
+      status: customer.status,
+      credit_limit: limit,
+      credit_used: used,
+      credit_available: avail,
+      outstanding_balance: balance,
+      payment_due_date: customer.payment_due_date,
+      last_payment_date: customer.last_payment_date,
+      last_payment_amount: customer.last_payment_amount || customer.last_payment,
+      order_count: customer.orderCount || customer.order_count || orders.filter(o => o.user_id === customer.id).length,
+      total_spend: customer.totalSpend || customer.total_spend,
+      whatsapp_account_consent: customer.whatsapp_account_consent,
+      whatsapp_credit_consent: customer.whatsapp_credit_consent,
+      whatsapp_promo_consent: customer.whatsapp_promo_consent,
+      whatsapp_marketing_consent: customer.whatsapp_marketing_consent,
+      cash_collection_request: extra?.cash_collection_request || customer.cash_collection_request,
+    });
+    setInitialWhatsAppType(type);
+    setWhatsAppModalOpen(true);
+  };
 
   const loadOnboardingData = async () => {
     setOnboardingLoading(true);
@@ -2213,7 +2257,6 @@ export default function AdminDashboard() {
                     <tbody>
                       {(onboardingPartners.length > 0 ? onboardingPartners : users.filter(u => u.user_type === 'b2b')).map(p => {
                         const isApproved = p.status === 'active' || p.status === 'approved';
-                        const welcomeUrl = `https://wa.me/${p.phone?.replace(/\D/g, '').length === 10 ? '91' + p.phone.replace(/\D/g, '') : p.phone?.replace(/\D/g, '')}?text=${encodeURIComponent(`*🍗 WELCOME TO MEATCITY WHOLESALE!* 🎉\n\nDear ${p.full_name || 'Partner'} (*${p.business_name || 'Food Business'}*),\nYour B2B Wholesale account is APPROVED with ₹50,000 credit line.\n👉 Open Catalogue: https://www.meatcity.in/login?redirect=/\n\nMeatCity Turbhe Hub: +91 79776 30912`)}`;
                         return (
                           <tr key={p.id}>
                             <td data-label="Partner & Business">
@@ -2256,7 +2299,7 @@ export default function AdminDashboard() {
                             </td>
                             <td data-label="Actions">
                               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-                                {!isApproved ? (
+                                {!isApproved && (
                                   <button
                                     onClick={() => handleApproveB2BPartner(p.id)}
                                     disabled={approvingPartners[p.id]?.loading}
@@ -2265,17 +2308,25 @@ export default function AdminDashboard() {
                                   >
                                     {approvingPartners[p.id]?.loading ? 'Approving...' : 'Approve Account'}
                                   </button>
-                                ) : (
-                                  <a
-                                    href={welcomeUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="admin-btn"
-                                    style={{ backgroundColor: '#25D366', color: '#000', fontSize: '0.7rem', fontWeight: 'bold', textDecoration: 'none', textAlign: 'center' }}
-                                  >
-                                    💬 Welcome Link
-                                  </a>
                                 )}
+                                <button
+                                  onClick={() => openWhatsAppModal(p, isApproved ? 'account_approval' : 'welcome')}
+                                  className="admin-btn"
+                                  style={{
+                                    backgroundColor: '#25D366',
+                                    color: '#000',
+                                    fontSize: '0.75rem',
+                                    fontWeight: 'bold',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    gap: '0.35rem',
+                                    cursor: 'pointer',
+                                  }}
+                                  title="Send WhatsApp Message (11 Types Available)"
+                                >
+                                  <span>💬</span> Send WhatsApp
+                                </button>
                               </div>
                             </td>
                           </tr>
@@ -2458,13 +2509,17 @@ export default function AdminDashboard() {
 
                 <div style={{ display: 'flex', gap: '0.5rem', overflowX: 'auto', paddingBottom: '0.5rem', marginBottom: '1rem' }}>
                   {[
-                    { key: 'welcome', label: '1. Welcome Registration' },
-                    { key: 'approval', label: '2. Account Approval' },
-                    { key: 'low_credit', label: '3. Low Credit Reminder' },
+                    { key: 'welcome', label: '1. Welcome' },
+                    { key: 'account_approval', label: '2. Approval' },
+                    { key: 'low_credit', label: '3. Low Credit' },
                     { key: 'credit_exhausted', label: '4. Credit Exhausted' },
-                    { key: 'statement', label: '5. Balance Statement' },
-                    { key: 'payment_ack', label: '6. Payment Received' },
-                    { key: 'first_order', label: '7. First Order Follow-up' },
+                    { key: 'balance_statement', label: '5. Statement' },
+                    { key: 'payment_received', label: '6. Payment Received' },
+                    { key: 'first_order', label: '7. First Order' },
+                    { key: 'payment_due', label: '8. Payment Due' },
+                    { key: 'payment_overdue', label: '9. Overdue' },
+                    { key: 'wholesale_rates', label: '10. Rates' },
+                    { key: 'cash_collection', label: '11. Collection' },
                   ].map(t => (
                     <button
                       key={t.key}
@@ -2493,7 +2548,7 @@ Looking forward to serving your business!
 
 Team MeatCity — Turbhe Hub, Navi Mumbai
 +91 79776 30912`}
-                    {selectedTemplateKey === 'approval' &&
+                    {(selectedTemplateKey === 'approval' || selectedTemplateKey === 'account_approval') &&
 `Congratulations [Owner Name]!
 
 Welcome to the MeatCity Business Family.
@@ -2505,7 +2560,8 @@ https://www.meatcity.in/login?redirect=/
 
 We look forward to building a successful and long-term business relationship with you.
 
-MeatCity — Meat that matters.`}
+MeatCity — Meat that matters.
+Turbhe Hub: +91 79776 30912`}
                     {selectedTemplateKey === 'low_credit' &&
 `Hello [Owner Name]!
 
@@ -2534,7 +2590,7 @@ Pay or review statement: https://www.meatcity.in/login?redirect=/
 
 Thank you,
 Team MeatCity`}
-                    {selectedTemplateKey === 'statement' &&
+                    {(selectedTemplateKey === 'statement' || selectedTemplateKey === 'balance_statement') &&
 `Hello [Owner Name]!
 
 Greetings from MeatCity.
@@ -2548,7 +2604,7 @@ Please find your current wholesale account summary:
 Kindly review your account and let us know if you require any clarification.
 Thank you for your continued business.
 Team MeatCity`}
-                    {selectedTemplateKey === 'payment_ack' &&
+                    {(selectedTemplateKey === 'payment_ack' || selectedTemplateKey === 'payment_received') &&
 `Hello [Owner Name]!
 
 Thank you for your payment of ₹[Payment Amount].
@@ -2558,20 +2614,108 @@ Your payment has been successfully recorded in your MeatCity wholesale account.
 • Available Credit: ₹[Updated Credit]
 
 We appreciate your timely payment and continued business.
-Team MeatCity`}
+Team MeatCity — Turbhe Hub: +91 79776 30912`}
                     {selectedTemplateKey === 'first_order' &&
 `Hello [Owner Name]!
 
 Hope you are doing well.
-Your MeatCity wholesale account for [Business Name] is ready with an approved ₹50,000 credit line.
+Your MeatCity wholesale account is ready.
 
-Have you had a chance to explore our latest wholesale cuts and prices?
-You can start with your trial order here:
+Have you had a chance to explore our latest wholesale products and prices?
+We would be happy to assist you with your daily chicken and mutton requirements.
+
+You can start with a trial order here:
 https://www.meatcity.in/login?redirect=/
 
 Looking forward to serving your business.
 Team MeatCity`}
+                    {selectedTemplateKey === 'payment_due' &&
+`Hello [Owner Name]!
+
+Greetings from MeatCity.
+
+This is a gentle reminder regarding your wholesale account settlement for [Business Name].
+• Amount Due: ₹[Amount Due]
+• Settlement Date: [Due Date]
+
+We kindly request you to arrange the pending payment as per our agreed settlement schedule.
+If the payment has already been made, please let us know so we can verify and update our records.
+
+Thank you for your cooperation and continued support.
+Team MeatCity`}
+                    {selectedTemplateKey === 'payment_overdue' &&
+`Hello [Owner Name]!
+
+Greetings from MeatCity.
+
+This is an important update regarding the outstanding settlement for [Business Name].
+• Overdue Amount: ₹[Overdue Amount]
+• Scheduled Due Date: [Due Date]
+
+The agreed credit period has expired. We kindly request you to prioritize and arrange this payment settlement today to prevent disruption to your wholesale orders.
+
+Check account or pay online: https://www.meatcity.in/login?redirect=/
+
+Thank you,
+Team MeatCity — Turbhe Hub: +91 79776 30912`}
+                    {selectedTemplateKey === 'wholesale_rates' &&
+`Hello [Owner Name]!
+
+🍗 *MEATCITY WHOLESALE — TODAY'S PRODUCT RATES* 📊
+📅 Effective Date: [Today's Date]
+📍 Fresh Batch Dispatch — Turbhe Hub, Navi Mumbai
+
+[Published Customer Wholesale Prices]
+
+👉 *Place Wholesale Order:*
+https://www.meatcity.in/login?redirect=/
+
+Quality cuts guaranteed. 100% Halal certified.
+MeatCity — Meat that matters.`}
+                    {selectedTemplateKey === 'cash_collection' &&
+`Hello [Owner Name]!
+
+Greetings from MeatCity.
+
+Update on your B2B Cash Collection Request for [Business Name]:
+• Amount: ₹[Amount]
+• Status: [Status]
+• Scheduled Date: [Date]
+
+Our Turbhe collection executive has received your pickup request.
+
+Thank you for your business.
+Team MeatCity — Turbhe Hub: +91 79776 30912`}
                   </pre>
+                </div>
+
+                <div style={{ marginTop: '0.75rem', display: 'flex', justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const sampleCust = b2bUsers[0] || users.find(u => u.user_type === 'b2b') || {
+                        id: 'sample-b2b',
+                        full_name: 'Imran Khan',
+                        business_name: 'Royal Biryani Darbar',
+                        phone: '917977630912',
+                        status: 'active',
+                        credit_limit: 2500,
+                        outstanding_balance: 1800,
+                        credit_available: 700,
+                        last_payment_amount: 1500,
+                        last_payment_date: '28/11/2026',
+                        payment_due_date: '30/11/2026',
+                        whatsapp_account_consent: true,
+                        whatsapp_credit_consent: true,
+                        whatsapp_promo_consent: true,
+                      };
+                      openWhatsAppModal(sampleCust, selectedTemplateKey as any);
+                    }}
+                    className="admin-btn admin-btn-sm"
+                    style={{ backgroundColor: '#25D366', color: '#000', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+                  >
+                    <span>💬</span> Test Template in Message Selector
+                  </button>
                 </div>
               </div>
             </div>
@@ -2674,9 +2818,18 @@ Team MeatCity`}
                 <div className="admin-section-card" style={{ border: '2px solid rgba(255, 255, 255, 0.08)', backgroundColor: '#111111', marginBottom: '1.5rem' }}>
                   <div className="admin-section-header">
                     <h2 className="admin-section-title">
-                      📊 Account Ledger Ledger: <span style={{ color: 'var(--color-gold)' }}>{selectedB2BUserForLedger.business_name}</span>
+                      📊 Account Ledger: <span style={{ color: 'var(--color-gold)' }}>{selectedB2BUserForLedger.business_name}</span>
                     </h2>
-                    <button onClick={() => setSelectedB2BUserForLedger(null)} className="admin-btn admin-btn-secondary">Close Ledger</button>
+                    <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                      <button
+                        onClick={() => openWhatsAppModal(selectedB2BUserForLedger, 'balance_statement')}
+                        className="admin-btn admin-btn-sm"
+                        style={{ backgroundColor: '#25D366', color: '#000', fontWeight: 'bold' }}
+                      >
+                        💬 Send Statement on WhatsApp
+                      </button>
+                      <button onClick={() => setSelectedB2BUserForLedger(null)} className="admin-btn admin-btn-secondary">Close Ledger</button>
+                    </div>
                   </div>
                   <div className="admin-table-container">
                     <table className="admin-table">
@@ -2810,27 +2963,54 @@ Team MeatCity`}
                                 </span>
                               </td>
                               <td data-label="Action">
-                                {r.status === 'Pending' ? (
+                                <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap', alignItems: 'center' }}>
                                   <button
                                     onClick={() => {
-                                      if (requestUser) {
-                                        setSelectedB2BUserForPayment(requestUser);
-                                        setPayAmount(r.amount);
-                                        setPaymentType('cash');
-                                        setPayRemarks(`Collection request processed: Ref ${r.id}`);
-                                        setActiveProcessingRequestId(r.id);
-                                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                                      } else {
-                                        alert('Customer profile not found in database.');
-                                      }
+                                      const cust = requestUser || {
+                                        id: r.user_id,
+                                        business_name: r.business_name,
+                                        full_name: r.customer_name,
+                                        phone: r.customer_phone,
+                                        outstanding_balance: r.amount,
+                                      };
+                                      openWhatsAppModal(cust, 'cash_collection', {
+                                        cash_collection_request: {
+                                          id: r.id,
+                                          amount: r.amount,
+                                          status: r.status,
+                                          preferred_date: r.preferred_date,
+                                          remarks: r.remarks,
+                                        }
+                                      });
                                     }}
-                                    className="admin-btn admin-btn-sm admin-btn-success"
+                                    className="admin-btn admin-btn-sm"
+                                    style={{ backgroundColor: '#25D366', color: '#000', fontWeight: 'bold' }}
+                                    title="Send Cash Collection WhatsApp Update"
                                   >
-                                    ⚙️ Process pickup
+                                    💬 WA Update
                                   </button>
-                                ) : (
-                                  <span style={{ color: '#6b7280', fontSize: '0.85rem', fontWeight: 600 }}>Completed</span>
-                                )}
+                                  {r.status === 'Pending' ? (
+                                    <button
+                                      onClick={() => {
+                                        if (requestUser) {
+                                          setSelectedB2BUserForPayment(requestUser);
+                                          setPayAmount(r.amount);
+                                          setPaymentType('cash');
+                                          setPayRemarks(`Collection request processed: Ref ${r.id}`);
+                                          setActiveProcessingRequestId(r.id);
+                                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                                        } else {
+                                          alert('Customer profile not found in database.');
+                                        }
+                                      }}
+                                      className="admin-btn admin-btn-sm admin-btn-success"
+                                    >
+                                      ⚙️ Process pickup
+                                    </button>
+                                  ) : (
+                                    <span style={{ color: '#6b7280', fontSize: '0.85rem', fontWeight: 600 }}>Completed</span>
+                                  )}
+                                </div>
                               </td>
                             </tr>
                           );
@@ -2893,7 +3073,7 @@ Team MeatCity`}
                                   <button 
                                     onClick={() => {
                                       setEditingLimitUserId(u.id);
-                                      setNewLimitAmount(u.credit_limit || 50000);
+                                      setNewLimitAmount(u.credit_limit || 2500);
                                     }} 
                                     className="admin-btn admin-btn-sm admin-btn-secondary"
                                     style={{ fontSize: '0.75rem', padding: '2px 6px' }}
@@ -2914,14 +3094,22 @@ Team MeatCity`}
                             <td data-label="Status">
                               {u.status === 'suspended' ? (
                                 <span className="admin-badge admin-badge-danger">Hold</span>
-                              ) : (u.outstanding_balance || 0) >= (u.credit_limit || 50000) ? (
+                              ) : (u.outstanding_balance || 0) >= (u.credit_limit || 2500) ? (
                                 <span className="admin-badge admin-badge-warning">Exceeded</span>
                               ) : (
                                 <span className="admin-badge admin-badge-success">Active</span>
                               )}
                             </td>
                             <td data-label="Action">
-                              <div style={{ display: 'flex', gap: '0.25rem' }}>
+                              <div style={{ display: 'flex', gap: '0.25rem', flexWrap: 'wrap' }}>
+                                <button 
+                                  onClick={() => openWhatsAppModal(u, (u.outstanding_balance || 0) > 0 ? 'balance_statement' : 'account_approval')} 
+                                  className="admin-btn admin-btn-sm"
+                                  style={{ backgroundColor: '#25D366', color: '#000', fontWeight: 'bold' }}
+                                  title="Send WhatsApp Message (11 Types)"
+                                >
+                                  💬 WhatsApp
+                                </button>
                                 <button 
                                   onClick={() => setSelectedB2BUserForPayment(u)} 
                                   className="admin-btn admin-btn-sm admin-btn-success"
@@ -2941,10 +3129,11 @@ Team MeatCity`}
                                   Orders
                                 </button>
                                 <button 
-                                  onClick={() => alert(`WhatsApp and SMS reminder sent to ${u.full_name} (${u.phone}) regarding outstanding dues of ₹${u.outstanding_balance || 0}.`)}
+                                  onClick={() => openWhatsAppModal(u, 'balance_statement')}
                                   className="admin-btn admin-btn-sm admin-btn-secondary"
                                   disabled={(u.outstanding_balance || 0) <= 0}
                                   style={{ cursor: (u.outstanding_balance || 0) <= 0 ? 'not-allowed' : 'pointer' }}
+                                  title="Prepare balance / settlement reminder"
                                 >
                                   🔔 Remind
                                 </button>
@@ -2974,7 +3163,7 @@ Team MeatCity`}
                           <div>
                             {u.status === 'suspended' ? (
                               <span className="admin-badge admin-badge-danger">Hold</span>
-                            ) : (u.outstanding_balance || 0) >= (u.credit_limit || 50000) ? (
+                            ) : (u.outstanding_balance || 0) >= (u.credit_limit || 2500) ? (
                               <span className="admin-badge admin-badge-warning">Exceeded</span>
                             ) : (
                               <span className="admin-badge admin-badge-success">Active</span>
@@ -3004,7 +3193,7 @@ Team MeatCity`}
                                 <button 
                                   onClick={() => {
                                     setEditingLimitUserId(u.id);
-                                    setNewLimitAmount(u.credit_limit || 50000);
+                                    setNewLimitAmount(u.credit_limit || 2500);
                                   }} 
                                   className="admin-btn admin-btn-sm admin-btn-secondary"
                                   style={{ fontSize: '0.65rem', padding: '2px 4px' }}
@@ -3036,6 +3225,13 @@ Team MeatCity`}
 
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', borderTop: '1px solid rgba(255, 255, 255, 0.08)', paddingTop: '0.75rem' }}>
                           <button 
+                            onClick={() => openWhatsAppModal(u, (u.outstanding_balance || 0) > 0 ? 'balance_statement' : 'account_approval')} 
+                            className="admin-btn admin-btn-sm"
+                            style={{ flex: '1 1 auto', justifyContent: 'center', backgroundColor: '#25D366', color: '#000', fontWeight: 'bold' }}
+                          >
+                            💬 WhatsApp
+                          </button>
+                          <button 
                             onClick={() => setSelectedB2BUserForPayment(u)} 
                             className="admin-btn admin-btn-sm admin-btn-success"
                             style={{ flex: '1 1 auto', justifyContent: 'center' }}
@@ -3057,7 +3253,7 @@ Team MeatCity`}
                             Orders
                           </button>
                           <button 
-                            onClick={() => alert(`WhatsApp and SMS reminder sent to ${u.full_name} (${u.phone}) regarding outstanding dues of ₹${u.outstanding_balance || 0}.`)}
+                            onClick={() => openWhatsAppModal(u, 'balance_statement')}
                             className="admin-btn admin-btn-sm admin-btn-secondary"
                             disabled={(u.outstanding_balance || 0) <= 0}
                             style={{ flex: '1 1 auto', justifyContent: 'center', cursor: (u.outstanding_balance || 0) <= 0 ? 'not-allowed' : 'pointer' }}
@@ -4963,6 +5159,16 @@ Team MeatCity`}
           </div>
         ))}
       </div>
+
+      {/* Unified WhatsApp Message Selection Dialog (11 Message Types) */}
+      <WhatsAppMessageDialog
+        isOpen={whatsAppModalOpen}
+        onClose={() => setWhatsAppModalOpen(false)}
+        customer={selectedCustomerForWhatsApp}
+        initialMessageType={initialWhatsAppType}
+        ratesSummaryText={typeof rateBroadcastData?.broadcastText === 'string' ? rateBroadcastData.broadcastText : (rateBroadcastData?.broadcastText as any)?.plainText || ''}
+        onMessageSentNotice={(type, name) => showToast(`Prepared ${type} WhatsApp message for ${name}`, 'success')}
+      />
     </div>
   );
 }

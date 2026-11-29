@@ -179,6 +179,9 @@ export async function POST(request: Request) {
           inline_keyboard: [
             [
               { text: '💬 Send Welcome WA', url: welcomeUrl },
+              { text: '📝 Message Selector', url: `${ADMIN_URL}/whatsapp-send?type=welcome&userId=${u.id}` },
+            ],
+            [
               { text: '✅ Review & Approve', url: `${ADMIN_URL}?tab=approvals` },
             ],
           ],
@@ -284,11 +287,18 @@ export async function POST(request: Request) {
         text += `  Date: ${c.preferred_date || 'Today'}\n\n`;
       });
 
-      await sendTelegramReply(fromChatId, text, {
-        inline_keyboard: [
-          [{ text: '📋 Open Cash Collection Hub', url: `${ADMIN_URL}?tab=cash-collection` }],
-        ],
-      });
+      const buttons: any[] = collections.slice(0, 4).map(c => [
+        {
+          text: `💬 WA Update #${c.id} (${(c.business_name || c.customer_name || 'Customer').slice(0, 14)})`,
+          url: `${ADMIN_URL}/whatsapp-send?type=cash_collection&userId=${c.user_id || ''}`,
+        },
+      ]);
+      buttons.push([
+        { text: '📋 Open Cash Collection Hub', url: `${ADMIN_URL}?tab=cash-collection` },
+        { text: '🏠 Main Menu', callback_data: '/start' },
+      ]);
+
+      await sendTelegramReply(fromChatId, text, { inline_keyboard: buttons });
       return NextResponse.json({ ok: true });
     }
 
@@ -334,7 +344,7 @@ export async function POST(request: Request) {
       let text = `⏰ <b>FIRST-ORDER FOLLOW-UPS NEEDED (${unconverted.length} Partners)</b>\n\n`;
       unconverted.slice(0, 5).forEach((u, i) => {
         text += `${i + 1}. <b>${u.business_name || u.full_name}</b>\n`;
-        text += `   Approved with ₹${Number(u.credit_limit || 50000).toLocaleString('en-IN')} credit\n`;
+        text += `   Approved with ₹${Number(u.credit_limit || 2500).toLocaleString('en-IN')} credit\n`;
         text += `   📞 ${u.phone || 'N/A'}\n\n`;
       });
 
@@ -350,32 +360,148 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true });
     }
 
-    if (command === '/customers' || command === 'cmd_customers') {
-      const { data: b2bUsers } = await supabase
+    if (command.startsWith('/customers') || command.startsWith('cmd_customers')) {
+      let page = 1;
+      if (command.includes('page_')) {
+        const parts = command.split('page_');
+        page = parseInt(parts[1], 10) || 1;
+      }
+
+      const pageSize = 5;
+      const { data: allB2B, count } = await supabase
         .from('users')
-        .select('*')
+        .select('*', { count: 'exact' })
         .eq('user_type', 'b2b')
         .in('status', ['active', 'approved'])
-        .order('business_name', { ascending: true })
-        .limit(10);
+        .order('business_name', { ascending: true });
 
-      if (!b2bUsers || b2bUsers.length === 0) {
+      const totalCount = count || (allB2B ? allB2B.length : 0);
+      const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+      const currentPage = Math.min(Math.max(1, page), totalPages);
+
+      const startIndex = (currentPage - 1) * pageSize;
+      const pagedUsers = (allB2B || []).slice(startIndex, startIndex + pageSize);
+
+      if (!allB2B || allB2B.length === 0) {
         await sendTelegramReply(fromChatId, 'ℹ️ <b>No active B2B customers found.</b>');
         return NextResponse.json({ ok: true });
       }
 
-      let text = `👥 <b>ACTIVE B2B WHOLESALE CUSTOMERS (${b2bUsers.length})</b>\n\n`;
-      b2bUsers.forEach((u, i) => {
-        text += `${i + 1}. <b>${u.business_name || u.full_name}</b>\n`;
-        text += `   Limit: ₹${Number(u.credit_limit || 0).toLocaleString('en-IN')} | Avail: ₹${Number(u.credit_available || 0).toLocaleString('en-IN')}\n`;
+      let text = `👥 <b>ACTIVE B2B WHOLESALE CUSTOMERS</b> (Page ${currentPage}/${totalPages})\n`;
+      text += `Total Active Partners: <b>${totalCount}</b>\n\n`;
+
+      pagedUsers.forEach((u, i) => {
+        const idx = startIndex + i + 1;
+        const limit = Number(u.credit_limit || 2500);
+        const avail = u.credit_available !== undefined && u.credit_available !== null
+          ? Number(u.credit_available)
+          : Math.max(0, limit - (Number(u.outstanding_balance) || 0));
+        text += `${idx}. <b>${u.business_name || u.full_name}</b>\n`;
+        text += `   Limit: ₹${limit.toLocaleString('en-IN')} | Avail: ₹${avail.toLocaleString('en-IN')}\n`;
         text += `   Outstanding: ₹${Number(u.outstanding_balance || 0).toLocaleString('en-IN')} | 📞 ${u.phone || 'N/A'}\n\n`;
       });
 
-      await sendTelegramReply(fromChatId, text, {
-        inline_keyboard: [
-          [{ text: '👤 Open Customer Management', url: `${ADMIN_URL}?tab=customers` }],
-        ],
+      text += `<i>Tap a partner below to view profile & WhatsApp actions:</i>`;
+
+      const buttons: any[] = pagedUsers.map(u => [
+        {
+          text: `👤 ${u.business_name?.slice(0, 20) || u.full_name?.slice(0, 20) || 'Partner'}`,
+          callback_data: `cmd_cust_${u.id}`,
+        },
+      ]);
+
+      const navRow: any[] = [];
+      if (currentPage > 1) {
+        navRow.push({ text: '⬅️ Prev Page', callback_data: `cmd_customers_page_${currentPage - 1}` });
+      }
+      if (currentPage < totalPages) {
+        navRow.push({ text: '➡️ Next Page', callback_data: `cmd_customers_page_${currentPage + 1}` });
+      }
+      if (navRow.length > 0) buttons.push(navRow);
+
+      buttons.push([
+        { text: '📖 Open Admin Directory', url: `${ADMIN_URL}?tab=customers` },
+        { text: '🏠 Main Menu', callback_data: '/start' },
+      ]);
+
+      await sendTelegramReply(fromChatId, text, { inline_keyboard: buttons });
+      return NextResponse.json({ ok: true });
+    }
+
+    if (command.startsWith('cmd_cust_')) {
+      const targetUserId = command.replace('cmd_cust_', '');
+      const { data: u } = await supabase
+        .from('users')
+        .select('*')
+        .eq('id', targetUserId)
+        .maybeSingle();
+
+      if (!u) {
+        await sendTelegramReply(fromChatId, '⚠️ <b>Customer profile not found in database.</b>');
+        return NextResponse.json({ ok: true });
+      }
+
+      const limit = Number(u.credit_limit) || 2500;
+      const balance = Number(u.outstanding_balance) || 0;
+      const avail = u.credit_available !== undefined && u.credit_available !== null
+        ? Number(u.credit_available)
+        : Math.max(0, limit - balance);
+      const isApproved = u.status === 'active' || u.status === 'approved';
+
+      const welcomeMsg = buildWelcomeWhatsAppMessage({
+        ownerName: u.full_name || 'Partner',
+        businessName: u.business_name || 'Food Business',
       });
+      const welcomeUrl = buildWhatsAppClickUrl(u.phone, welcomeMsg);
+
+      const approvalMsg = buildApprovalWhatsAppMessage({
+        ownerName: u.full_name || 'Partner',
+        businessName: u.business_name || 'Food Business',
+      });
+      const approvalUrl = buildWhatsAppClickUrl(u.phone, approvalMsg);
+
+      const card = (
+        `👤 <b>WHOLESALE CUSTOMER: ${u.business_name || u.full_name}</b>\n\n` +
+        `🏢 <b>Business:</b> ${u.business_name || 'Individual'}\n` +
+        `👤 <b>Owner:</b> ${u.full_name || 'Partner'}\n` +
+        `📞 <b>Mobile:</b> ${u.phone || 'N/A'}\n` +
+        `📌 <b>Status:</b> ${u.status || 'Pending'}\n` +
+        `💳 <b>Credit Limit:</b> ₹${limit.toLocaleString('en-IN')}\n` +
+        `💰 <b>Available Credit:</b> ₹${avail.toLocaleString('en-IN')}\n` +
+        `🧾 <b>Outstanding Balance:</b> ₹${balance.toLocaleString('en-IN')}\n` +
+        `📅 <b>Payment Due:</b> ${u.payment_due_date || '—'}\n\n` +
+        `<b>WhatsApp Preferences:</b>\n` +
+        `• Account Alerts: ${u.whatsapp_account_consent !== false ? '✓ Yes' : 'Off'}\n` +
+        `• Credit Reminders: ${u.whatsapp_credit_consent !== false ? '✓ Yes' : 'Off'}\n` +
+        `• Daily Rates: ${u.whatsapp_promo_consent === true ? '✓ Subscribed' : 'Off'}\n` +
+        `• Marketing Offers: ${u.whatsapp_marketing_consent === true ? '✓ Subscribed' : 'Off'}\n\n` +
+        `Select an action to prepare message with live balance:`
+      );
+
+      const actionButtons: any[] = [
+        [
+          { text: '🧾 Balance Statement', url: `${ADMIN_URL}/whatsapp-send?type=balance_statement&userId=${u.id}` },
+          { text: '📅 Payment Due', url: `${ADMIN_URL}/whatsapp-send?type=payment_due&userId=${u.id}` },
+        ],
+        [
+          { text: '⚠️ Low Credit Reminder', url: `${ADMIN_URL}/whatsapp-send?type=low_credit&userId=${u.id}` },
+          { text: '🚨 Credit Exhausted', url: `${ADMIN_URL}/whatsapp-send?type=credit_exhausted&userId=${u.id}` },
+        ],
+        [
+          { text: '🍗 First-Order Reminder', url: `${ADMIN_URL}/whatsapp-send?type=first_order&userId=${u.id}` },
+          { text: '💵 Payment Ack', url: `${ADMIN_URL}/whatsapp-send?type=payment_received&userId=${u.id}` },
+        ],
+        [
+          { text: '💬 Direct Welcome WA', url: welcomeUrl },
+          ...(isApproved ? [{ text: '💬 Direct Approval WA', url: approvalUrl }] : []),
+        ],
+        [
+          { text: '⬅️ Back to Customers', callback_data: '/customers' },
+          { text: '🏠 Main Menu', callback_data: '/start' },
+        ],
+      ];
+
+      await sendTelegramReply(fromChatId, card, { inline_keyboard: actionButtons });
       return NextResponse.json({ ok: true });
     }
 

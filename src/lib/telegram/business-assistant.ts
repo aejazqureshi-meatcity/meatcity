@@ -235,19 +235,97 @@ export function buildPaymentDueWhatsAppMessage(params: {
 
 export function buildPaymentReceivedWhatsAppMessage(params: {
   ownerName: string;
+  businessName?: string;
   amount: number;
   updatedBalance: number;
   updatedCredit: number;
+  reference?: string;
+  paymentDate?: string;
+}): string {
+  const name = params.ownerName || 'Partner';
+  const biz = params.businessName ? ` for ${params.businessName}` : '';
+  const refLine = params.reference ? `• Reference: ${params.reference}\n` : '';
+  const dateLine = params.paymentDate ? `• Date: ${params.paymentDate}\n` : '';
+
+  return (
+    `Hello ${name}!\n\n` +
+    `Thank you for your payment of ₹${params.amount.toLocaleString('en-IN')}.\n\n` +
+    `Your payment has been successfully recorded in your MeatCity wholesale account${biz}.\n\n` +
+    refLine +
+    dateLine +
+    `• Updated Outstanding Balance: ₹${params.updatedBalance.toLocaleString('en-IN')}\n` +
+    `• Available Credit: ₹${params.updatedCredit.toLocaleString('en-IN')}\n\n` +
+    `We appreciate your timely payment and continued partnership.\n\n` +
+    `Team MeatCity — Turbhe Hub: +91 79776 30912`
+  );
+}
+
+export function buildPaymentOverdueWhatsAppMessage(params: {
+  ownerName: string;
+  businessName: string;
+  amountOverdue: number;
+  dueDate: string;
+}): string {
+  const name = params.ownerName || 'Partner';
+  const biz = params.businessName || 'your business';
+  return (
+    `Hello ${name}!\n\n` +
+    `Greetings from MeatCity.\n\n` +
+    `This is an important update regarding the outstanding settlement for ${biz}.\n\n` +
+    `• Overdue Amount: ₹${params.amountOverdue.toLocaleString('en-IN')}\n` +
+    `• Scheduled Due Date: ${params.dueDate}\n\n` +
+    `The agreed credit period has expired. We kindly request you to prioritize and arrange this payment settlement today to prevent disruption to your wholesale orders.\n\n` +
+    `Check account or pay online: https://www.meatcity.in/login?redirect=/\n\n` +
+    `If the payment has already been transferred, kindly share the payment reference so we can update your ledger.\n\n` +
+    `Thank you,\nTeam MeatCity — Turbhe Hub: +91 79776 30912`
+  );
+}
+
+export function buildWholesaleRatesWhatsAppMessage(params: {
+  ownerName: string;
+  businessName?: string;
+  effectiveDate: string;
+  rateListText: string;
 }): string {
   const name = params.ownerName || 'Partner';
   return (
     `Hello ${name}!\n\n` +
-    `Thank you for your payment of ₹${params.amount.toLocaleString('en-IN')}.\n\n` +
-    `Your payment has been successfully recorded in your MeatCity wholesale account.\n\n` +
-    `• Updated Outstanding Balance: ₹${params.updatedBalance.toLocaleString('en-IN')}\n` +
-    `• Available Credit: ₹${params.updatedCredit.toLocaleString('en-IN')}\n\n` +
-    `We appreciate your timely payment and continued business.\n\n` +
-    `Team MeatCity`
+    `🍗 *MEATCITY WHOLESALE — TODAY'S PRODUCT RATES* 📊\n` +
+    `📅 Effective Date: ${params.effectiveDate}\n` +
+    `📍 Fresh Batch Dispatch — Turbhe Hub, Navi Mumbai\n\n` +
+    `${params.rateListText.trim()}\n\n` +
+    `👉 *Place Wholesale Order:*\n` +
+    `https://www.meatcity.in/login?redirect=/\n\n` +
+    `Quality cuts guaranteed. 100% Halal certified.\n` +
+    `MeatCity — Meat that matters.`
+  );
+}
+
+export function buildCashCollectionWhatsAppMessage(params: {
+  ownerName: string;
+  businessName: string;
+  amount: number;
+  status: string;
+  preferredDate?: string;
+  requestId?: string;
+}): string {
+  const name = params.ownerName || 'Partner';
+  const reqStr = params.requestId ? ` (Ref: #${params.requestId})` : '';
+  let statusDetail = 'Our Turbhe collection executive has received your pickup request.';
+  if (params.status.toLowerCase() === 'collected' || params.status.toLowerCase() === 'completed') {
+    statusDetail = 'Cash pickup has been successfully received and submitted for ledger settlement.';
+  }
+
+  return (
+    `Hello ${name}!\n\n` +
+    `Greetings from MeatCity.\n\n` +
+    `Update on your B2B Cash Collection Request${reqStr} for ${params.businessName}:\n\n` +
+    `• Amount: ₹${params.amount.toLocaleString('en-IN')}\n` +
+    `• Status: ${params.status}\n` +
+    (params.preferredDate ? `• Scheduled Date: ${params.preferredDate}\n` : '') +
+    `\n${statusDetail}\n\n` +
+    `Thank you for your business.\n` +
+    `Team MeatCity — Turbhe Hub: +91 79776 30912`
   );
 }
 
@@ -364,7 +442,7 @@ export async function notifyB2BApproval(partner: {
   const biz = partner.business_name || 'Wholesale Partner';
   const owner = partner.full_name || 'Partner';
   const phone = partner.phone || '';
-  const credit = (partner.credit_limit || 50000).toLocaleString('en-IN');
+  const credit = (partner.credit_limit || 2500).toLocaleString('en-IN');
   const catUrl = 'https://www.meatcity.in/login?redirect=/';
 
   const approvalText = buildApprovalWhatsAppMessage({
