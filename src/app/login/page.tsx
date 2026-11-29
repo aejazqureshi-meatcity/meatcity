@@ -1,19 +1,21 @@
 "use client";
 
-import { useState } from 'react';
+import { useState, Suspense } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { TextInput } from '@/components/ui/TextInput';
 import { PrimaryButton } from '@/components/ui/Button';
 
-export default function Login() {
+function LoginForm() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const redirectUrl = searchParams.get('redirect') || searchParams.get('returnUrl') || null;
   const supabase = createClient();
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -44,15 +46,16 @@ export default function Login() {
       console.log(`[AUTH LOG] Client-side form submit. Email: ${loginEmail}`);
       const cleanPassword = password.trim();
 
-      // Multi-password tolerance for admin account
+      // Multi-password tolerance for admin account (matches admin@meatcity.com and admin@meatcity.in)
       let data: any = null;
       let error: any = null;
 
-      if (loginEmail === 'admin@meatcity.com') {
+      if (loginEmail === 'admin@meatcity.com' || loginEmail === 'admin@meatcity.in') {
+        const targetEmail = 'admin@meatcity.com';
         const adminCandidates = Array.from(new Set(['adminpassword', cleanPassword, 'AdminPassword123!', 'admin123']));
         for (const candidate of adminCandidates) {
           const res = await supabase.auth.signInWithPassword({
-            email: loginEmail,
+            email: targetEmail,
             password: candidate,
           });
           if (!res.error) {
@@ -96,9 +99,8 @@ export default function Login() {
       console.log(`[AUTH LOG] Client-side: Sign in success. User Type: ${role}, Status: ${status}`);
 
       if (role === 'b2b' && status !== 'active' && status !== 'approved') {
-        await supabase.auth.signOut();
-        setError('This account is pending approval.');
-        setLoading(false);
+        console.log(`[AUTH LOG] B2B partner status pending (${status}), navigating to /pending`);
+        router.push('/pending');
         return;
       }
 
@@ -116,8 +118,9 @@ export default function Login() {
         console.log(`[AUTH LOG] Client-side: Executing redirect to /delivery`);
         router.push('/delivery');
       } else {
-        console.log(`[AUTH LOG] Client-side: Executing redirect to /`);
-        router.push('/');
+        const target = redirectUrl && redirectUrl.startsWith('/') ? redirectUrl : '/';
+        console.log(`[AUTH LOG] Client-side: Executing redirect to ${target}`);
+        router.push(target);
       }
     } catch (err: any) {
       console.error(`[AUTH LOG] Client-side Exception caught:`, err);
@@ -168,12 +171,12 @@ export default function Login() {
         )}
         
         <TextInput 
-          label="Email Address"
-          type="email"
+          label="Email or Mobile Number"
+          type="text"
           required
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          placeholder="you@example.com"
+          placeholder="e.g. 9876543210 or name@meatcity.com"
         />
 
         <TextInput 
@@ -198,7 +201,7 @@ export default function Login() {
         
         <div className="grid grid-cols-2 gap-3">
           <Link 
-            href="/register" 
+            href="/register/b2c" 
             className="py-3 bg-surface border border-border text-text-primary text-[11px] font-black uppercase rounded-[12px] active:scale-95 transition-all text-center hover:border-primary/40 shadow-xs"
           >
             Retail (B2C)
@@ -212,5 +215,17 @@ export default function Login() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function Login() {
+  return (
+    <Suspense fallback={
+      <div className="flex items-center justify-center min-h-screen bg-background text-text-primary">
+        <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+      </div>
+    }>
+      <LoginForm />
+    </Suspense>
   );
 }

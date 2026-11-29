@@ -79,7 +79,7 @@ interface Order {
 }
 
 export default function AdminDashboard() {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'approvals' | 'customers' | 'cash-collection' | 'products' | 'categories' | 'orders' | 'deliveries' | 'analytics' | 'settings' | 'payments' | 'pincodes' | 'coupons' | 'reviews' | 'ai-sales' | 'loyalty' | 'daily-rates'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'approvals' | 'customers' | 'cash-collection' | 'products' | 'categories' | 'orders' | 'deliveries' | 'analytics' | 'settings' | 'payments' | 'pincodes' | 'coupons' | 'reviews' | 'ai-sales' | 'loyalty' | 'daily-rates' | 'b2b-onboarding'>('dashboard');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const isMountedRef = useRef(false);
 
@@ -87,7 +87,7 @@ export default function AdminDashboard() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const tabParam = params.get('tab');
-    const validTabs = ['dashboard', 'approvals', 'customers', 'cash-collection', 'products', 'categories', 'orders', 'deliveries', 'analytics', 'settings', 'payments', 'pincodes', 'coupons', 'reviews', 'ai-sales', 'loyalty', 'daily-rates'];
+    const validTabs = ['dashboard', 'approvals', 'customers', 'cash-collection', 'products', 'categories', 'orders', 'deliveries', 'analytics', 'settings', 'payments', 'pincodes', 'coupons', 'reviews', 'ai-sales', 'loyalty', 'daily-rates', 'b2b-onboarding'];
     if (tabParam && validTabs.includes(tabParam)) {
       setActiveTab(tabParam as any);
     }
@@ -134,6 +134,61 @@ export default function AdminDashboard() {
   const [serviceablePincodes, setServiceablePincodes] = useState<any[]>([]);
   const [coupons, setCoupons] = useState<any[]>([]);
   const [reviews, setReviews] = useState<any[]>([]);
+
+  // B2B Onboarding & WhatsApp States
+  const [onboardingPartners, setOnboardingPartners] = useState<any[]>([]);
+  const [onboardingLoading, setOnboardingLoading] = useState(false);
+  const [rateBroadcastData, setRateBroadcastData] = useState<{
+    latestRate?: any;
+    broadcastText?: string;
+    subscribedCount?: number;
+    consentingPartners?: any[];
+  } | null>(null);
+  const [firstOrderReminders, setFirstOrderReminders] = useState<any[]>([]);
+  const [approvingPartners, setApprovingPartners] = useState<Record<string, { loading: boolean; clickUrl?: string; error?: string }>>({});
+
+  const loadOnboardingData = async () => {
+    setOnboardingLoading(true);
+    try {
+      const [onboardRes, broadcastRes, reminderRes] = await Promise.all([
+        fetch('/api/admin/b2b/onboarding').then(r => r.json()).catch(() => null),
+        fetch('/api/admin/b2b/rate-broadcast').then(r => r.json()).catch(() => null),
+        fetch('/api/admin/b2b/first-order-reminder').then(r => r.json()).catch(() => null),
+      ]);
+      if (onboardRes?.success) setOnboardingPartners(onboardRes.partners || []);
+      if (broadcastRes?.success) setRateBroadcastData(broadcastRes);
+      if (reminderRes?.success) setFirstOrderReminders(reminderRes.partners || []);
+    } catch (err) {
+      console.error('Failed to load B2B onboarding data:', err);
+    } finally {
+      setOnboardingLoading(false);
+    }
+  };
+
+  const handleApproveB2BPartner = async (userId: string) => {
+    setApprovingPartners(prev => ({ ...prev, [userId]: { loading: true } }));
+    try {
+      const res = await fetch('/api/admin/b2b/approve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        showToast(data.error || 'Failed to approve partner', 'error');
+        setApprovingPartners(prev => ({ ...prev, [userId]: { loading: false, error: data.error } }));
+        return;
+      }
+      showToast('Partner approved! WhatsApp welcome link generated.', 'success');
+      const clickUrl = data.whatsappStatus?.clickUrl || null;
+      setApprovingPartners(prev => ({ ...prev, [userId]: { loading: false, clickUrl } }));
+      loadData();
+      loadOnboardingData();
+    } catch (err: any) {
+      showToast(err.message || 'Error approving partner', 'error');
+      setApprovingPartners(prev => ({ ...prev, [userId]: { loading: false, error: err.message } }));
+    }
+  };
 
   // Auto-refresh & alerts state
   const [lastUpdatedTime, setLastUpdatedTime] = useState<string>('');
@@ -607,6 +662,12 @@ export default function AdminDashboard() {
 
     return () => clearInterval(intervalId);
   }, []);
+
+  useEffect(() => {
+    if (activeTab === 'b2b-onboarding' || activeTab === 'approvals') {
+      loadOnboardingData();
+    }
+  }, [activeTab]);
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
@@ -1425,6 +1486,21 @@ export default function AdminDashboard() {
 
           <li className="admin-sidebar-menu-item">
             <div 
+              className={`admin-sidebar-link ${activeTab === 'b2b-onboarding' ? 'active' : ''}`}
+              onClick={() => { setActiveTab('b2b-onboarding'); setIsSidebarOpen(false); }}
+            >
+              <span className="admin-sidebar-link-left">
+                <span style={{ fontSize: '16px', marginRight: '4px' }}>📲</span>
+                B2B Onboarding
+              </span>
+              <span className="badge-count" style={{ backgroundColor: '#25D366', color: 'black', fontWeight: 'bold' }}>
+                WA
+              </span>
+            </div>
+          </li>
+
+          <li className="admin-sidebar-menu-item">
+            <div 
               className={`admin-sidebar-link ${activeTab === 'customers' ? 'active' : ''}`}
               onClick={() => { setActiveTab('customers'); setIsSidebarOpen(false); }}
             >
@@ -1603,6 +1679,7 @@ export default function AdminDashboard() {
                 {activeTab === 'ai-sales' && 'MeatCity AI Sales Agent & B2B Growth Engine'}
                 {activeTab === 'loyalty' && 'MeatCity Customer Loyalty, Rewards & Retention'}
                 {activeTab === 'approvals' && 'B2B Approvals Queue'}
+                {activeTab === 'b2b-onboarding' && 'B2B Customer Onboarding & WhatsApp Hub'}
                 {activeTab === 'customers' && 'Customer Management'}
                 {activeTab === 'cash-collection' && 'B2B Cash Collection Management'}
                 {activeTab === 'products' && 'Product CRUD Management'}
@@ -1622,6 +1699,7 @@ export default function AdminDashboard() {
                 {activeTab === 'ai-sales' && 'Discover Navi Mumbai food businesses, draft grounded wholesale proposals, and manage customer approvals.'}
                 {activeTab === 'loyalty' && 'Configure points earn & burn rates, 10-stamp digital cards, tier levels, reward vouchers, and customer retention.'}
                 {activeTab === 'approvals' && 'Review and approve wholesale partner credentials.'}
+                {activeTab === 'b2b-onboarding' && 'Manage wholesale partner approvals, WhatsApp consent preferences, daily rate broadcasts, and first-order follow-ups.'}
                 {activeTab === 'customers' && 'Manage B2C consumers and B2B credit accounts.'}
                 {activeTab === 'cash-collection' && 'Review and process wholesale cash pickup requests, verify collected amounts, and update credit balance.'}
                 {activeTab === 'products' && 'Add, edit, adjust stock and configure dynamic price layers.'}
@@ -1836,15 +1914,20 @@ export default function AdminDashboard() {
           {/* Tab 2: Approvals Queue */}
           {activeTab === 'approvals' && (
             <div className="admin-section-card">
-              <h2 className="admin-section-title" style={{ marginBottom: '1rem' }}>B2B Registration Queue</h2>
+              <div className="admin-section-header" style={{ marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <h2 className="admin-section-title">B2B Registration Queue</h2>
+                <button onClick={() => setActiveTab('b2b-onboarding')} className="admin-btn admin-btn-secondary" style={{ fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <span>📲</span> Go to B2B Onboarding Hub
+                </button>
+              </div>
               <div className="admin-table-container">
                 <table className="admin-table">
                   <thead>
                     <tr>
                       <th>Business Details</th>
-                      <th>Owner details</th>
-                      <th>License Numbers</th>
-                      <th>Shop Address</th>
+                      <th>Owner Details</th>
+                      <th>Licenses</th>
+                      <th>WhatsApp Consent</th>
                       <th>Actions</th>
                     </tr>
                   </thead>
@@ -1854,21 +1937,66 @@ export default function AdminDashboard() {
                         <td data-label="Business Details">
                           <strong style={{ fontSize: '1.05rem', color: 'var(--color-red)' }}>{u.business_name}</strong>
                           <div style={{ fontSize: '0.8rem', color: '#666', marginTop: '0.15rem' }}>B2B wholesale applicant</div>
+                          {u.shop_address && (
+                            <div style={{ fontSize: '0.75rem', color: '#888', marginTop: '0.25rem', maxWidth: '180px' }}>
+                              📍 {u.shop_address}
+                            </div>
+                          )}
                         </td>
-                        <td data-label="Owner details">
+                        <td data-label="Owner Details">
                           <strong>{u.full_name}</strong><br/>
-                          <span>📞 {u.phone}</span><br/>
+                          <span>📞 {u.phone || 'No phone'}</span><br/>
                           <span style={{ fontSize: '0.8rem', color: '#666' }}>✉️ {u.email}</span>
                         </td>
-                        <td data-label="License Numbers">
+                        <td data-label="Licenses">
                           <strong>GST:</strong> {u.gst_number || 'N/A'}<br/>
                           <strong>FSSAI:</strong> {u.fssai_license || 'N/A'}
                         </td>
-                        <td data-label="Shop Address" style={{ maxWidth: '200px', fontSize: '0.85rem' }}>{u.shop_address || 'N/A'}</td>
-                        <td data-label="Action">
-                          <div style={{ display: 'flex', gap: '0.5rem' }}>
-                            <button onClick={() => handleUpdateUserStatus(u.id, 'active')} className="admin-btn admin-btn-success">Approve Partner</button>
-                            <button onClick={() => handleUpdateUserStatus(u.id, 'rejected')} className="admin-btn admin-btn-danger">Reject</button>
+                        <td data-label="WhatsApp Consent">
+                          <div style={{ fontSize: '0.8rem', lineHeight: '1.4' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                              <span style={{ color: u.whatsapp_account_consent !== false ? '#10B981' : '#888' }}>
+                                {u.whatsapp_account_consent !== false ? '🟢' : '⚪'}
+                              </span>
+                              <span>Account Alerts: <strong>{u.whatsapp_account_consent !== false ? 'Yes' : 'No'}</strong></span>
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '0.2rem' }}>
+                              <span style={{ color: u.whatsapp_promo_consent === true ? '#F59E0B' : '#888' }}>
+                                {u.whatsapp_promo_consent === true ? '🟡' : '⚪'}
+                              </span>
+                              <span>Daily Rates: <strong>{u.whatsapp_promo_consent === true ? 'Yes' : 'No'}</strong></span>
+                            </div>
+                          </div>
+                        </td>
+                        <td data-label="Actions">
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                            {approvingPartners[u.id]?.clickUrl ? (
+                              <a
+                                href={approvingPartners[u.id].clickUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="admin-btn"
+                                style={{ backgroundColor: '#25D366', color: '#000', fontWeight: 'bold', fontSize: '0.75rem', textAlign: 'center', textDecoration: 'none' }}
+                              >
+                                💬 Send WhatsApp Welcome
+                              </a>
+                            ) : (
+                              <button
+                                onClick={() => handleApproveB2BPartner(u.id)}
+                                disabled={approvingPartners[u.id]?.loading}
+                                className="admin-btn admin-btn-success"
+                                style={{ fontSize: '0.8rem' }}
+                              >
+                                {approvingPartners[u.id]?.loading ? 'Approving...' : 'Approve Partner'}
+                              </button>
+                            )}
+                            <button
+                              onClick={() => handleUpdateUserStatus(u.id, 'rejected')}
+                              className="admin-btn admin-btn-danger"
+                              style={{ fontSize: '0.75rem' }}
+                            >
+                              Reject
+                            </button>
                           </div>
                         </td>
                       </tr>
@@ -1882,6 +2010,243 @@ export default function AdminDashboard() {
                     )}
                   </tbody>
                 </table>
+              </div>
+            </div>
+          )}
+
+          {/* Tab 2.5: B2B Onboarding & WhatsApp Hub */}
+          {activeTab === 'b2b-onboarding' && (
+            <div className="space-y-6">
+              {/* Funnel Metrics Grid */}
+              <div className="admin-grid-4">
+                <div className="admin-card">
+                  <div className="admin-card-title">B2B Applications</div>
+                  <div className="admin-card-value">{onboardingPartners.length || users.filter(u => u.user_type === 'b2b').length}</div>
+                  <div className="admin-card-desc">Total wholesale submissions</div>
+                </div>
+                <div className="admin-card">
+                  <div className="admin-card-title">Approved Partners</div>
+                  <div className="admin-card-value" style={{ color: '#10B981' }}>
+                    {onboardingPartners.filter(p => p.status === 'active' || p.status === 'approved').length || users.filter(u => u.user_type === 'b2b' && (u.status === 'active' || u.status === 'approved')).length}
+                  </div>
+                  <div className="admin-card-desc">Unlocked catalogue accounts</div>
+                </div>
+                <div className="admin-card">
+                  <div className="admin-card-title">Rate Subscribers</div>
+                  <div className="admin-card-value" style={{ color: 'var(--color-gold)' }}>
+                    {rateBroadcastData?.subscribedCount ?? onboardingPartners.filter(p => p.whatsapp_promo_consent).length}
+                  </div>
+                  <div className="admin-card-desc">Consented to daily WhatsApp rates</div>
+                </div>
+                <div className="admin-card">
+                  <div className="admin-card-title">First Orders Placed</div>
+                  <div className="admin-card-value" style={{ color: 'var(--color-red)' }}>
+                    {onboardingPartners.filter(p => p.hasPlacedFirstOrder).length}
+                  </div>
+                  <div className="admin-card-desc">
+                    Conversion Rate: {onboardingPartners.length > 0 ? `${Math.round((onboardingPartners.filter(p => p.hasPlacedFirstOrder).length / Math.max(1, onboardingPartners.filter(p => p.status === 'active').length)) * 100)}%` : '0%'}
+                  </div>
+                </div>
+              </div>
+
+              {/* Two Column Broadcast & Reminder Hub */}
+              <div className="admin-grid-2">
+                {/* Column 1: Daily Paper Rate Broadcast */}
+                <div className="admin-section-card" style={{ border: '1px solid rgba(245, 158, 11, 0.3)' }}>
+                  <div className="admin-section-header" style={{ marginBottom: '1rem' }}>
+                    <div>
+                      <h2 className="admin-section-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                        <span>📊</span> Daily Rate List Broadcast
+                      </h2>
+                      <p style={{ fontSize: '0.8rem', color: '#888', marginTop: '0.2rem' }}>
+                        Latest published rate: <strong>₹{rateBroadcastData?.latestRate?.current_rate || rateBroadcastData?.latestRate?.rate_per_kg || 122}/kg</strong> (Effective: {rateBroadcastData?.latestRate?.effective_date || 'Today'})
+                      </p>
+                    </div>
+                    <span className="badge-count" style={{ backgroundColor: '#F59E0B', color: '#000', fontWeight: 'bold' }}>
+                      {rateBroadcastData?.subscribedCount || 0} Consenting
+                    </span>
+                  </div>
+
+                  <div style={{ backgroundColor: '#0A0A0A', border: '1px solid #222', borderRadius: '10px', padding: '1rem', marginBottom: '1rem', maxHeight: '180px', overflowY: 'auto' }}>
+                    <div style={{ fontSize: '0.75rem', color: '#888', marginBottom: '0.4rem', textTransform: 'uppercase', fontWeight: 'bold' }}>
+                      Preview Message:
+                    </div>
+                    <pre style={{ fontSize: '0.75rem', color: '#DDD', whiteSpace: 'pre-wrap', fontFamily: 'inherit' }}>
+                      {rateBroadcastData?.broadcastText || 'Loading latest dynamic paper rate message...'}
+                    </pre>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                    <div style={{ fontSize: '0.8rem', fontWeight: 'bold', color: '#AAA' }}>Consenting Recipients (1-Click WhatsApp):</div>
+                    {rateBroadcastData?.consentingPartners && rateBroadcastData.consentingPartners.length > 0 ? (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                        {rateBroadcastData.consentingPartners.map(p => (
+                          <a
+                            key={p.id}
+                            href={p.clickUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="admin-btn"
+                            style={{ backgroundColor: '#25D366', color: '#000', fontSize: '0.75rem', fontWeight: 'bold', textDecoration: 'none', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+                          >
+                            <span>📲</span> {p.businessName || p.name} ({p.phone})
+                          </a>
+                        ))}
+                      </div>
+                    ) : (
+                      <div style={{ fontSize: '0.8rem', color: '#777', padding: '0.5rem 0' }}>
+                        No partners currently subscribed to daily marketing rates. (Optional promotional consent).
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Column 2: 24h First-Order Follow-up */}
+                <div className="admin-section-card" style={{ border: '1px solid rgba(220, 38, 38, 0.3)' }}>
+                  <div className="admin-section-header" style={{ marginBottom: '1rem' }}>
+                    <div>
+                      <h2 className="admin-section-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                        <span>⏰</span> 24h First-Order Follow-up
+                      </h2>
+                      <p style={{ fontSize: '0.8rem', color: '#888', marginTop: '0.2rem' }}>
+                        Approved wholesale accounts with 0 completed orders & marketing consent.
+                      </p>
+                    </div>
+                    <span className="badge-count" style={{ backgroundColor: '#EF4444', color: '#FFF', fontWeight: 'bold' }}>
+                      {firstOrderReminders.length} Needs Follow-up
+                    </span>
+                  </div>
+
+                  <div style={{ backgroundColor: '#0A0A0A', border: '1px solid #222', borderRadius: '10px', padding: '1rem', marginBottom: '1rem', maxHeight: '180px', overflowY: 'auto' }}>
+                    <div style={{ fontSize: '0.75rem', color: '#888', marginBottom: '0.4rem', textTransform: 'uppercase', fontWeight: 'bold' }}>
+                      Follow-up Reminder Template:
+                    </div>
+                    <pre style={{ fontSize: '0.75rem', color: '#DDD', whiteSpace: 'pre-wrap', fontFamily: 'inherit' }}>
+                      {firstOrderReminders[0]?.reminderMessage || '*MEATCITY WHOLESALE — MORNING DISPATCH REMINDER* ⏰\nApproved ₹50,000 credit limit ready. Order before 10:00 PM for 6:00 AM delivery: https://www.meatcity.in/login?redirect=/'}
+                    </pre>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                    <div style={{ fontSize: '0.8rem', fontWeight: 'bold', color: '#AAA' }}>Eligible Unconverted Partners:</div>
+                    {firstOrderReminders.length > 0 ? (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                        {firstOrderReminders.map(p => (
+                          <a
+                            key={p.id}
+                            href={p.clickUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="admin-btn"
+                            style={{ backgroundColor: '#25D366', color: '#000', fontSize: '0.75rem', fontWeight: 'bold', textDecoration: 'none', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+                          >
+                            <span>📲</span> Follow-up with {p.businessName || p.fullName}
+                          </a>
+                        ))}
+                      </div>
+                    ) : (
+                      <div style={{ fontSize: '0.8rem', color: '#10B981', padding: '0.5rem 0' }}>
+                        ✓ All active B2B partners have either placed orders or are within the initial 24h grace period!
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Master B2B Partner Directory with Consent & Actions */}
+              <div className="admin-section-card">
+                <div className="admin-section-header" style={{ marginBottom: '1rem' }}>
+                  <h2 className="admin-section-title">Wholesale Partner Onboarding & Consent Directory</h2>
+                  <button onClick={loadOnboardingData} disabled={onboardingLoading} className="admin-btn admin-btn-secondary" style={{ fontSize: '0.8rem' }}>
+                    {onboardingLoading ? 'Refreshing...' : '🔄 Refresh Onboarding'}
+                  </button>
+                </div>
+
+                <div className="admin-table-container">
+                  <table className="admin-table">
+                    <thead>
+                      <tr>
+                        <th>Partner & Business</th>
+                        <th>Mobile & Email</th>
+                        <th>Account Status</th>
+                        <th>Orders Placed</th>
+                        <th>WhatsApp Consent</th>
+                        <th>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(onboardingPartners.length > 0 ? onboardingPartners : users.filter(u => u.user_type === 'b2b')).map(p => {
+                        const isApproved = p.status === 'active' || p.status === 'approved';
+                        const welcomeUrl = `https://wa.me/${p.phone?.replace(/\D/g, '').length === 10 ? '91' + p.phone.replace(/\D/g, '') : p.phone?.replace(/\D/g, '')}?text=${encodeURIComponent(`*🍗 WELCOME TO MEATCITY WHOLESALE!* 🎉\n\nDear ${p.full_name || 'Partner'} (*${p.business_name || 'Food Business'}*),\nYour B2B Wholesale account is APPROVED with ₹50,000 credit line.\n👉 Open Catalogue: https://www.meatcity.in/login?redirect=/\n\nMeatCity Turbhe Hub: +91 79776 30912`)}`;
+                        return (
+                          <tr key={p.id}>
+                            <td data-label="Partner & Business">
+                              <strong style={{ fontSize: '1rem', color: isApproved ? '#FFF' : 'var(--color-gold)' }}>
+                                {p.business_name || p.hotel_name || 'Business Partner'}
+                              </strong>
+                              <div style={{ fontSize: '0.8rem', color: '#888' }}>{p.full_name}</div>
+                              {p.gst_number && <div style={{ fontSize: '0.75rem', color: '#666' }}>GST: {p.gst_number}</div>}
+                            </td>
+                            <td data-label="Mobile & Email">
+                              <strong>📞 {p.phone || 'No phone'}</strong><br/>
+                              <span style={{ fontSize: '0.8rem', color: '#888' }}>✉️ {p.email}</span>
+                            </td>
+                            <td data-label="Account Status">
+                              <span
+                                className="badge-count"
+                                style={{
+                                  backgroundColor: isApproved ? 'rgba(16, 185, 129, 0.2)' : 'rgba(245, 158, 11, 0.2)',
+                                  color: isApproved ? '#10B981' : '#F59E0B',
+                                  border: `1px solid ${isApproved ? '#10B981' : '#F59E0B'}`,
+                                  fontWeight: 'bold',
+                                }}
+                              >
+                                {isApproved ? 'Active' : p.status || 'Pending'}
+                              </span>
+                            </td>
+                            <td data-label="Orders Placed">
+                              <strong style={{ color: p.orderCount > 0 ? '#10B981' : '#888' }}>
+                                {p.orderCount || 0} Orders
+                              </strong>
+                              {p.totalSpend > 0 && (
+                                <div style={{ fontSize: '0.75rem', color: '#888' }}>₹{Number(p.totalSpend).toLocaleString('en-IN')}</div>
+                              )}
+                            </td>
+                            <td data-label="WhatsApp Consent">
+                              <div style={{ fontSize: '0.75rem', lineHeight: '1.4' }}>
+                                <div>Account: <strong style={{ color: p.whatsapp_account_consent !== false ? '#10B981' : '#888' }}>{p.whatsapp_account_consent !== false ? '✓ Subscribed' : 'Off'}</strong></div>
+                                <div>Daily Rates: <strong style={{ color: p.whatsapp_promo_consent === true ? '#F59E0B' : '#888' }}>{p.whatsapp_promo_consent === true ? '✓ Subscribed' : 'Off'}</strong></div>
+                              </div>
+                            </td>
+                            <td data-label="Actions">
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                                {!isApproved ? (
+                                  <button
+                                    onClick={() => handleApproveB2BPartner(p.id)}
+                                    disabled={approvingPartners[p.id]?.loading}
+                                    className="admin-btn admin-btn-success"
+                                    style={{ fontSize: '0.75rem' }}
+                                  >
+                                    {approvingPartners[p.id]?.loading ? 'Approving...' : 'Approve Account'}
+                                  </button>
+                                ) : (
+                                  <a
+                                    href={welcomeUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="admin-btn"
+                                    style={{ backgroundColor: '#25D366', color: '#000', fontSize: '0.7rem', fontWeight: 'bold', textDecoration: 'none', textAlign: 'center' }}
+                                  >
+                                    💬 Welcome Link
+                                  </a>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           )}

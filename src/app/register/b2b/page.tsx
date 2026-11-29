@@ -22,6 +22,8 @@ export default function RegisterB2B() {
   });
   
   const [agreed, setAgreed] = useState(false);
+  const [whatsappAccountConsent, setWhatsappAccountConsent] = useState(true);
+  const [whatsappPromoConsent, setWhatsappPromoConsent] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const router = useRouter();
@@ -61,8 +63,9 @@ export default function RegisterB2B() {
     }
 
     const fullAddress = `${formData.businessAddress.trim()}, PIN: ${cleanPincode}`;
+    const consentTimestamp = new Date().toISOString();
 
-    const { data, error } = await supabase.auth.signUp({
+    const { data, error: signUpError } = await supabase.auth.signUp({
       email: formData.email,
       password: formData.password,
       options: {
@@ -82,17 +85,42 @@ export default function RegisterB2B() {
           outstanding_balance: 0,
           credit_available: 50000,
           credit_used: 0,
-          ledger: []
+          ledger: [],
+          whatsapp_account_consent: whatsappAccountConsent,
+          whatsapp_promo_consent: whatsappPromoConsent,
+          whatsapp_consent_timestamp: consentTimestamp,
         }
       }
     });
 
-    if (error) {
-      setError(error.message);
+    if (signUpError) {
+      setError(signUpError.message);
       setLoading(false);
-    } else {
-      router.push('/pending');
+      return;
     }
+
+    // Trigger Registration Acknowledgement in background (In-app + WhatsApp)
+    if (data.user?.id) {
+      try {
+        fetch('/api/b2b/registration-ack', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            userId: data.user.id,
+            phone: formData.phone,
+            fullName: formData.fullName,
+            businessName: formData.businessName,
+            hotelName: formData.hotelName,
+            accountConsent: whatsappAccountConsent,
+            promoConsent: whatsappPromoConsent,
+          }),
+        }).catch(err => console.warn('Registration acknowledgement background notice:', err));
+      } catch (ackErr) {
+        console.warn('Registration acknowledgement trigger notice:', ackErr);
+      }
+    }
+
+    router.push('/pending');
   };
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
@@ -124,7 +152,7 @@ export default function RegisterB2B() {
       </div>
 
       {/* Form scroll container */}
-      <form onSubmit={handleRegister} className="flex-1 flex flex-col gap-4 max-w-sm mx-auto w-full my-6 overflow-y-auto max-h-[65vh] pr-1">
+      <form onSubmit={handleRegister} className="flex-1 flex flex-col gap-4 max-w-sm mx-auto w-full my-6 overflow-y-auto max-h-[68vh] pr-1 scrollbar-none">
         {error && (
           <div className="bg-primary/10 border border-primary/20 text-primary p-3 rounded-[12px] text-xs font-bold text-center">
             {error}
@@ -158,7 +186,7 @@ export default function RegisterB2B() {
           required
           value={formData.hotelName}
           onChange={handleChange}
-          placeholder="Brand / Outlet Name"
+          placeholder="Outlet / Brand Name"
         />
 
         <TextInput 
@@ -167,15 +195,17 @@ export default function RegisterB2B() {
           name="gstNumber"
           value={formData.gstNumber}
           onChange={handleChange}
-          placeholder="22AAAAA0000A1Z5"
+          placeholder="27AAAAA0000A1Z5"
         />
 
-        <div className="flex flex-col gap-1.5 w-full">
-          <label className="text-xs text-text-secondary font-bold uppercase tracking-wider">Business Address *</label>
+        <div className="flex flex-col gap-1.5">
+          <label className="text-text-primary font-bold text-xs uppercase tracking-wider">
+            Shop / Kitchen Address *
+          </label>
           <textarea
             name="businessAddress"
             required
-            rows={3}
+            rows={2}
             value={formData.businessAddress}
             onChange={handleChange}
             placeholder="Complete delivery address"
@@ -195,13 +225,13 @@ export default function RegisterB2B() {
         />
 
         <TextInput 
-          label="Contact Number *"
+          label="Contact Number (WhatsApp) *"
           type="tel"
           name="phone"
           required
           value={formData.phone}
           onChange={handleChange}
-          placeholder="10-digit number"
+          placeholder="10-digit mobile number"
         />
 
         <TextInput 
@@ -233,7 +263,46 @@ export default function RegisterB2B() {
           placeholder="e.g. 500 kg"
         />
 
-        <div className="flex items-start gap-2.5 mt-2">
+        {/* WhatsApp Notification Consent Section */}
+        <div className="bg-neutral-900 border border-white/10 rounded-2xl p-4 space-y-3 mt-1 shadow-inner">
+          <div className="text-[11px] font-black uppercase text-gold tracking-wider flex items-center gap-1.5">
+            <span>💬</span> WhatsApp Communication Preferences
+          </div>
+          
+          <div className="flex items-start gap-2.5">
+            <input
+              type="checkbox"
+              id="whatsappAccountConsent"
+              checked={whatsappAccountConsent}
+              onChange={(e) => setWhatsappAccountConsent(e.target.checked)}
+              className="mt-0.5 w-4 h-4 accent-gold rounded cursor-pointer shrink-0"
+            />
+            <label htmlFor="whatsappAccountConsent" className="text-xs text-text-primary leading-snug cursor-pointer select-none">
+              <span className="font-bold text-white">Account & Order Updates</span>
+              <span className="block text-[11px] text-text-secondary mt-0.5">
+                Receive instant application approval alerts, order dispatch notifications, and billing receipts on WhatsApp.
+              </span>
+            </label>
+          </div>
+
+          <div className="flex items-start gap-2.5 pt-2 border-t border-white/5">
+            <input
+              type="checkbox"
+              id="whatsappPromoConsent"
+              checked={whatsappPromoConsent}
+              onChange={(e) => setWhatsappPromoConsent(e.target.checked)}
+              className="mt-0.5 w-4 h-4 accent-gold rounded cursor-pointer shrink-0"
+            />
+            <label htmlFor="whatsappPromoConsent" className="text-xs text-text-primary leading-snug cursor-pointer select-none">
+              <span className="font-bold text-white">Daily Wholesale Paper Rates (Optional)</span>
+              <span className="block text-[11px] text-text-secondary mt-0.5">
+                Receive daily morning published chicken paper rates and volume discounts. You may unsubscribe anytime.
+              </span>
+            </label>
+          </div>
+        </div>
+
+        <div className="flex items-start gap-2.5 mt-1">
           <input
             type="checkbox"
             id="terms"
