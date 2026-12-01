@@ -1,10 +1,17 @@
 import { NextResponse } from 'next/server';
+import { verifyAdminSession } from '@/lib/auth-server';
 import { sendBusinessTelegramMessage } from '@/lib/telegram/business-assistant';
 
 export const dynamic = 'force-dynamic';
+export const fetchCache = 'force-no-store';
 
 export async function POST(request: Request) {
   try {
+    const auth = await verifyAdminSession(request);
+    if (!auth.authorized) {
+      return NextResponse.json({ error: auth.error || 'Admin authorization required' }, { status: auth.status || 401 });
+    }
+
     const istTime = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
 
     const result = await sendBusinessTelegramMessage(

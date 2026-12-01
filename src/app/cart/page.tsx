@@ -165,10 +165,12 @@ export default function CartPage() {
         if (dbProfile) {
           profile = dbProfile;
           setUserProfile(dbProfile);
-          finalRole = dbProfile.user_type;
-          setUserRole(dbProfile.user_type);
+          finalRole = dbProfile.user_type === 'b2b' && (dbProfile.status === 'active' || dbProfile.status === 'approved')
+            ? 'b2b'
+            : 'b2c';
+          setUserRole(finalRole);
         } else {
-          finalRole = (currentUser.user_metadata?.user_type as any) || 'b2c';
+          finalRole = 'b2c';
           setUserRole(finalRole);
         }
       } else {
@@ -877,7 +879,10 @@ export default function CartPage() {
     const { data: freshProfile } = await supabase.from('users').select('*').eq('id', freshUser.id).single();
     const activeAddress = addresses.find(a => a.id === selectedAddressId);
     const orderId = 'ORD-' + Math.floor(100000 + Math.random() * 900000);
-    const activeRole = freshProfile?.user_type || freshUser.user_metadata?.user_type || userRole;
+    const activeRole =
+      freshProfile?.user_type === 'b2b' && (freshProfile?.status === 'active' || freshProfile?.status === 'approved')
+        ? 'b2b'
+        : 'b2c';
 
     const deliveryOtp = String(Math.floor(1000 + Math.random() * 9000));
     const orderPayload = {
@@ -1203,7 +1208,10 @@ export default function CartPage() {
       const { data: freshProfile } = await supabase.from('users').select('*').eq('id', freshUser.id).single();
       const activeAddress = addresses.find(a => a.id === selectedAddressId);
       const orderId = 'ORD-' + Math.floor(100000 + Math.random() * 900000);
-      const activeRole = freshProfile?.user_type || freshUser.user_metadata?.user_type || userRole;
+      const activeRole =
+      freshProfile?.user_type === 'b2b' && (freshProfile?.status === 'active' || freshProfile?.status === 'approved')
+        ? 'b2b'
+        : 'b2c';
 
       // Reserve points atomically if applied
       let currentReservationId = reservationId;

@@ -25,9 +25,6 @@ export interface TelegramEventRecord {
   error?: string;
   attempts: number;
   updatedAt: string;
-  businessName?: string;
-  ownerName?: string;
-  phone?: string;
 }
 
 const TELE_INDEX_KEY = 'tele_biz_event_index';
@@ -37,9 +34,15 @@ export async function recordTelegramBusinessEvent(record: Omit<TelegramEventReco
     const supabase = getServiceClient();
     const now = new Date().toISOString();
     const key = `tele_biz_${record.eventType}_${record.entityId}`;
+    // Store non-PII status metadata only (no phone, owner name, or business name in admin_settings)
     const fullRecord: TelegramEventRecord = {
-      ...record,
       key,
+      eventType: record.eventType,
+      entityId: record.entityId,
+      status: record.status,
+      messageId: record.messageId,
+      error: record.error,
+      attempts: record.attempts,
       updatedAt: now,
     };
 
@@ -614,9 +617,6 @@ export async function notifyNewB2BRegistration(
     messageId: result.messageId,
     error: result.error,
     attempts: result.attempts,
-    businessName: biz,
-    ownerName: owner,
-    phone,
   });
 
   return result;
@@ -687,9 +687,6 @@ export async function notifyB2BApproval(
     messageId: result.messageId,
     error: result.error,
     attempts: result.attempts,
-    businessName: biz,
-    ownerName: owner,
-    phone,
   });
 
   return result;

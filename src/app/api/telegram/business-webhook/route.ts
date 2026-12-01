@@ -71,7 +71,7 @@ export async function POST(request: Request) {
     const expectedSecret = process.env.TELEGRAM_BUSINESS_WEBHOOK_SECRET;
     if (expectedSecret) {
       const incomingSecret = request.headers.get('x-telegram-bot-api-secret-token');
-      if (incomingSecret && incomingSecret !== expectedSecret) {
+      if (incomingSecret !== expectedSecret) {
         return NextResponse.json({ error: 'Invalid webhook secret token' }, { status: 403 });
       }
     }

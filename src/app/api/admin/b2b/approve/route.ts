@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { verifyAdminSession } from '@/lib/auth-server';
 import { approveB2BPartnerAccount } from '@/lib/b2b-onboarding/onboarding-service';
 import { notifyB2BApproval } from '@/lib/telegram/business-assistant';
 import { getServiceSupabaseClient } from '@/lib/supabase/service';
@@ -8,6 +9,11 @@ export const fetchCache = 'force-no-store';
 
 export async function POST(request: Request) {
   try {
+    const auth = await verifyAdminSession(request);
+    if (!auth.authorized) {
+      return NextResponse.json({ error: auth.error || 'Admin authorization required' }, { status: auth.status || 401 });
+    }
+
     const body = await request.json();
     const { userId, creditLimit } = body;
 

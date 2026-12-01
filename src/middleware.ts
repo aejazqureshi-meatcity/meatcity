@@ -104,9 +104,9 @@ export async function middleware(request: NextRequest) {
       userRole = profile.user_type;
       userStatus = profile.status;
     } else {
-      // Fallback to auth metadata if profile doesn't exist yet
-      userRole = user.user_metadata?.user_type || user.user_metadata?.role;
-      userStatus = new Date().toISOString() === 'never' ? 'active' : user.user_metadata?.status;
+      // Never authorize admin, delivery_partner, or active B2B access from client-editable user_metadata
+      userRole = user.user_metadata?.user_type === 'b2b' ? 'b2b' : 'b2c';
+      userStatus = userRole === 'b2b' ? 'pending' : 'active';
     }
   }
 

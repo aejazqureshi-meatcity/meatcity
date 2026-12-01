@@ -93,7 +93,7 @@ function WhatsAppSendContent() {
           .eq('id', user.id)
           .single();
 
-        if (adminProfile?.user_type !== 'admin' && user.user_metadata?.user_type !== 'admin') {
+        if (adminProfile?.user_type !== 'admin') {
           router.push('/');
           return;
         }

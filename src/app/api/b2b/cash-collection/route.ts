@@ -39,6 +39,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'User profile not found.' }, { status: 404 });
     }
 
+    if (userProfile.user_type !== 'b2b' || (userProfile.status !== 'active' && userProfile.status !== 'approved')) {
+      return NextResponse.json({ error: 'Approved B2B account required to submit cash collection requests.' }, { status: 403 });
+    }
+
     const preferredDate = preferred_date || new Date().toISOString().split('T')[0];
     const userRemarks = (remarks || '').trim();
     const idKey = (idempotency_key || '').trim();
@@ -161,8 +165,13 @@ export async function GET(request: Request) {
       .select('*')
       .order('created_at', { ascending: false });
 
-    // If non-admin, restrict to their own requests
-    const isAdmin = user.user_metadata?.user_type === 'admin' || user.email === 'admin@meatcity.com';
+    // If non-admin (verified strictly against public.users, never user_metadata), restrict to own requests
+    const { data: callerProfile } = await serviceClient
+      .from('users')
+      .select('user_type')
+      .eq('id', user.id)
+      .maybeSingle();
+    const isAdmin = callerProfile?.user_type === 'admin';
     if (!isAdmin) {
       query = query.eq('user_id', user.id);
     } else if (userIdParam) {

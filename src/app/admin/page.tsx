@@ -826,7 +826,7 @@ export default function AdminDashboard() {
         .select('user_type')
         .eq('id', user.id)
         .single();
-      const role = profile?.user_type || user.user_metadata?.user_type;
+      const role = profile?.user_type;
       if (role !== 'admin') {
         window.location.href = '/';
       }

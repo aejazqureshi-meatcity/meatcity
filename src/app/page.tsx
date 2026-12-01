@@ -336,16 +336,15 @@ export default function Home() {
     // 2. Get User Role & Profile
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {
-      if (user.user_metadata?.user_type === 'admin') {
-        router.push('/admin');
-        return;
-      }
-      
       const { data: dbProfile, error: profileError } = await supabase.from('users').select('*').eq('id', user.id).single();
       if (profileError) {
         console.warn('[DB LOG] Error fetching user profile from public.users:', profileError.message);
       }
       if (dbProfile) {
+        if (dbProfile.user_type === 'admin') {
+          router.push('/admin');
+          return;
+        }
         setUserProfile(dbProfile);
         if (dbProfile.user_type === 'b2b') {
           if (dbProfile.status === 'pending') {
@@ -358,8 +357,8 @@ export default function Home() {
         }
         setUserName(dbProfile.full_name || 'Customer');
       } else {
-        console.log('[DB LOG] No public.users profile found. Falling back to auth metadata.');
-        setUserRole(user.user_metadata?.user_type || 'b2c');
+        // Never grant B2B or admin access from client-editable metadata without authoritative public.users record
+        setUserRole('b2c');
         setUserName(user.user_metadata?.full_name || 'Customer');
       }
     } else {
