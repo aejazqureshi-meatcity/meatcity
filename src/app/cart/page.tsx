@@ -444,7 +444,7 @@ export default function CartPage() {
   // Credit limits checks - only active when userProfile is loaded & has positive dues
   const isCreditLimitExceeded = userRole === 'b2b' && !!userProfile && 
     (userProfile.outstanding_balance || 0) > 0 && 
-    (userProfile.outstanding_balance || 0) >= (userProfile.credit_limit || 50000);
+    (userProfile.outstanding_balance || 0) >= (userProfile.credit_limit || 2500);
 
   const isCreditInsufficient = userRole === 'b2b' && !isCreditLimitExceeded && paymentMethod === 'Credit' && 
     !!userProfile && (userProfile.credit_available !== undefined && userProfile.credit_available < total);
@@ -1429,7 +1429,7 @@ export default function CartPage() {
     if (userRole !== 'b2b' || !userProfile) return null;
 
     const outstanding = userProfile.outstanding_balance || 0;
-    const limit = userProfile.credit_limit || 50000;
+    const limit = userProfile.credit_limit || 2500;
     const available = userProfile.credit_available || 0;
 
     if (outstanding <= 0 && !isCreditLimitExceeded) {
@@ -2719,8 +2719,8 @@ export default function CartPage() {
                       required
                       value={cashRequestAmount || ''}
                       min={1}
-                      max={userProfile?.outstanding_balance || 50000}
-                      onChange={e => setCashRequestAmount(Math.min(userProfile?.outstanding_balance || 50000, Math.max(0, Number(e.target.value))))}
+                      max={userProfile?.outstanding_balance || 2500}
+                      onChange={e => setCashRequestAmount(Math.min(userProfile?.outstanding_balance || 2500, Math.max(0, Number(e.target.value))))}
                       placeholder="Amount to collect"
                       className="bg-gray-50 dark:bg-[#1E2020] border border-gray-200 dark:border-white/10 text-gray-900 dark:text-white rounded-[12px] p-2.5 text-xs outline-none"
                     />

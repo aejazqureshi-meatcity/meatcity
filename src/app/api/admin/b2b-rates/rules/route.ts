@@ -24,12 +24,12 @@ export async function POST(request: Request) {
         .from('b2b_product_pricing_rules')
         .select('*');
       const existingList = (allRules || []).filter((r: any) => productIds.includes(r.product_id));
-      const existingMap = new Map((existingList || []).map((r: any) => [r.product_id, r]));
+      const existingMap = new Map<string, any>((existingList || []).map((r: any) => [r.product_id, r]));
 
       const ruleRecords: B2BPricingRule[] = body.bulkRules.map((item: any) => {
         const pId = item.productId || item.product_id;
         const r = item.rule || item;
-        const prev = existingMap.get(pId) || {};
+        const prev: any = existingMap.get(pId) || {};
 
         return {
           id: prev.id || r.id || `rule-${pId}`,

@@ -123,7 +123,7 @@ export default function CustomerDetailPage() {
         throw new Error(userErr?.message || 'Customer profile not found.');
       }
       setCustomer(userData);
-      setNewLimit(userData.credit_limit || 50000);
+      setNewLimit(userData.credit_limit || 2500);
 
       // 2. Fetch customer orders
       const { data: ordersData } = await supabase
@@ -208,7 +208,7 @@ export default function CustomerDetailPage() {
     try {
       const newOutstanding = Math.max(0, (customer.outstanding_balance || 0) - payAmount);
       const newUsed = Math.max(0, (customer.credit_used || 0) - payAmount);
-      const newAvailable = (customer.credit_limit || 50000) - newOutstanding;
+      const newAvailable = Math.max(0, (customer.credit_limit || 2500) - newOutstanding);
 
       const desc = payType === 'cash' 
         ? `Cash Collection - ${payRemarks || 'Received by Admin'}`
@@ -287,11 +287,11 @@ export default function CustomerDetailPage() {
   return (
     <div className="min-h-screen bg-[#050505] text-white font-sans pb-16">
       {/* Top Header Bar */}
-      <header className="sticky top-0 z-40 bg-[#111111]/95 backdrop-blur-md border-b border-white/10 px-4 sm:px-8 py-3.5 flex items-center justify-between">
-        <div className="flex items-center gap-3">
+      <header className="sticky top-0 z-40 bg-[#111111]/95 backdrop-blur-md border-b border-white/10 px-3 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           <button 
             onClick={() => router.push('/admin?tab=customers')}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-white/5 hover:bg-white/10 border border-white/10 text-white text-xs font-bold rounded-lg transition-colors"
+            className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-white/5 hover:bg-white/10 border border-white/10 text-white text-xs font-bold rounded-lg transition-colors"
           >
             ← Back to Directory
           </button>
@@ -310,14 +310,14 @@ export default function CustomerDetailPage() {
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           <button
             onClick={() => {
               setWhatsAppType((customer.outstanding_balance || 0) > 0 ? 'balance_statement' : 'account_approval');
               setSelectedCashForWhatsApp(null);
               setWhatsAppModalOpen(true);
             }}
-            className="px-3 py-1.5 bg-[#25D366] hover:bg-[#20ba59] text-black font-black text-xs uppercase tracking-wider rounded-lg shadow-sm flex items-center gap-1.5 transition-transform active:scale-95"
+            className="flex-1 sm:flex-initial justify-center px-3 py-2 min-h-[40px] bg-[#25D366] hover:bg-[#20ba59] text-black font-black text-xs uppercase tracking-wider rounded-lg shadow-sm flex items-center gap-1.5 transition-transform active:scale-95"
             title="Send WhatsApp Message (11 Types)"
           >
             <span>💬</span> Send WhatsApp
@@ -327,13 +327,13 @@ export default function CustomerDetailPage() {
               setPayAmount(customer.outstanding_balance || 0);
               setShowPaymentModal(true);
             }}
-            className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs uppercase tracking-wider rounded-lg shadow-sm"
+            className="flex-1 sm:flex-initial justify-center px-3 py-2 min-h-[40px] bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs uppercase tracking-wider rounded-lg shadow-sm"
           >
             💵 Record Collection
           </button>
           <button
             onClick={() => setShowLimitModal(true)}
-            className="px-3 py-1.5 bg-white/10 hover:bg-white/15 text-white font-bold text-xs rounded-lg border border-white/10"
+            className="flex-1 sm:flex-initial justify-center px-3 py-2 min-h-[40px] bg-white/10 hover:bg-white/15 text-white font-bold text-xs rounded-lg border border-white/10"
           >
             ⚙️ Adjust Limit
           </button>
@@ -388,9 +388,13 @@ export default function CustomerDetailPage() {
                   {customer.status === 'suspended' ? '✓ Unhold Account' : '✋ Put On Hold'}
                 </button>
                 <button
-                  onClick={() => alert(`WhatsApp & SMS reminder triggered to ${customer.phone} for outstanding dues of ₹${customer.outstanding_balance || 0}.`)}
+                  onClick={() => {
+                    setWhatsAppType('balance_statement');
+                    setSelectedCashForWhatsApp(null);
+                    setWhatsAppModalOpen(true);
+                  }}
                   disabled={(customer.outstanding_balance || 0) <= 0}
-                  className="px-3 py-1.5 bg-white/5 hover:bg-white/10 text-white text-xs font-bold rounded-lg border border-white/10 disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="px-3 py-2 min-h-[40px] bg-white/5 hover:bg-white/10 text-white text-xs font-bold rounded-lg border border-white/10 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   🔔 Remind Dues
                 </button>
@@ -945,7 +949,8 @@ export default function CustomerDetailPage() {
           outstanding_balance: customer.outstanding_balance || 0,
           payment_due_date: customer.payment_due_date,
           last_payment_date: customer.last_payment_date,
-          last_payment_amount: ledgerEntries.filter((e: any) => Number(e.credit) > 0)[0]?.credit,
+          last_payment_amount: ledgerEntries.filter((e: any) => Number(e.credit) > 0).slice().reverse()[0]?.credit,
+          ledger: customer.ledger,
           order_count: orders.length,
           total_spend: totalPurchases,
           whatsapp_account_consent: (customer as any).whatsapp_account_consent,

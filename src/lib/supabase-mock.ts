@@ -1,7 +1,7 @@
 // Custom Mock Supabase Client drop-in replacement
 export class QueryBuilder {
   table: string;
-  filters: Array<{ type: 'eq'; column: string; value: any }> = [];
+  filters: Array<{ type: 'eq' | 'in'; column: string; value: any }> = [];
   orderByColumn: string | null = null;
   orderByAsc: boolean = true;
   limitCount: number | null = null;
@@ -213,9 +213,9 @@ export class MockSupabaseClient {
             shop_address: metadata.address || '',
             referral_code: metadata.referral_code || '',
             ...(user_type === 'b2b' ? {
-              credit_limit: 50000,
+              credit_limit: 2500,
               credit_used: 0,
-              credit_available: 50000,
+              credit_available: 2500,
               outstanding_balance: 0,
               payment_due_date: '',
               last_payment_date: '',
@@ -275,9 +275,9 @@ export class MockSupabaseClient {
           referral_code: metadata.referral_code || '',
           created_at: new Date().toISOString(),
           ...(user_type === 'b2b' ? {
-            credit_limit: 50000,
+            credit_limit: 2500,
             credit_used: 0,
-            credit_available: 50000,
+            credit_available: 2500,
             outstanding_balance: 0,
             payment_due_date: '',
             last_payment_date: '',

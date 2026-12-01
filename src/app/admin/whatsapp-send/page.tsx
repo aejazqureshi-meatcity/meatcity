@@ -106,49 +106,24 @@ function WhatsAppSendContent() {
           return;
         }
 
-        // 1. Authoritative live balance and profile re-check from database
-        const { data: cust, error } = await supabase
-          .from('users')
-          .select('*')
-          .eq('id', userId)
-          .single();
+        // 1. Fetch authoritative snapshot via Admin API (bypasses Data Cache & merges auth consent metadata)
+        const snapRes = await fetch(`/api/admin/b2b/customer-snapshot?userId=${encodeURIComponent(userId)}`, {
+          cache: 'no-store',
+        });
+        const snapJson = await snapRes.json().catch(() => null);
 
-        if (error || !cust) {
-          setStatusNotice('Customer not found in database.');
+        if (!snapRes.ok || !snapJson?.success || !snapJson.customer) {
+          setStatusNotice(snapJson?.error || 'Customer not found in database.');
           setLoading(false);
           return;
         }
 
-        // 2. Load order count
-        const { count: orderCount } = await supabase
-          .from('orders')
-          .select('*', { count: 'exact', head: true })
-          .eq('customer_id', userId);
+        const custData = snapJson.customer;
+        setRecentCashRequest(custData.cash_collection_request || null);
 
-        // 3. Load latest cash collection request
-        const { data: cashReqs } = await supabase
-          .from('cash_collection_requests')
-          .select('*')
-          .eq('user_id', userId)
-          .order('created_at', { ascending: false })
-          .limit(1);
-
-        const latestCash = cashReqs && cashReqs.length > 0 ? cashReqs[0] : null;
-        setRecentCashRequest(latestCash);
-
-        // 4. Load confirmed payments from ledger or transactions
-        let confirmedPayments: any[] = [];
-        if (Array.isArray(cust.ledger)) {
-          confirmedPayments = cust.ledger
-            .filter((e: any) => Number(e.credit) > 0)
-            .map((e: any, idx: number) => ({
-              id: `LEDGER-${idx}`,
-              amount: Number(e.credit),
-              date: e.date,
-              description: e.description || 'Payment Credit',
-              reference: e.description?.match(/Ref[:\s]+([^\s]+)/i)?.[1] || 'Cash / Online Transfer',
-            }));
-        }
+        let confirmedPayments: any[] = Array.isArray(custData.confirmed_payments)
+          ? custData.confirmed_payments
+          : [];
 
         // If custom amount was passed in query, match or prepend it
         if (customAmountParam && Number(customAmountParam) > 0) {
@@ -157,43 +132,29 @@ function WhatsAppSendContent() {
             id: 'REC-NOW',
             amount: amt,
             date: new Date().toISOString(),
-            description: `Payment recorded via Admin`,
+            description: 'Payment recorded via Admin',
             reference: 'Confirmed Settlement',
           };
           confirmedPayments = [customEntry, ...confirmedPayments];
-          setSelectedPayment(customEntry);
-        } else if (confirmedPayments.length > 0) {
+        }
+
+        if (confirmedPayments.length > 0) {
           setSelectedPayment(confirmedPayments[0]);
         }
-
         setRecentPayments(confirmedPayments);
 
-        // 5. Load today's wholesale rate broadcast text
-        try {
-          const rateRes = await fetch('/api/b2b/rate-list').then(r => r.json());
-          if (rateRes?.rateListText) {
-            setRateText(rateRes.rateListText);
-          }
-        } catch {
-          // fallback rates
+        if (snapJson.rateListText) {
+          setRateText(snapJson.rateListText);
         }
 
-        const enrichedProfile: CustomerProfile = {
-          ...cust,
-          credit_limit: Number(cust.credit_limit) || 2500,
-          credit_available: cust.credit_available !== undefined && cust.credit_available !== null
-            ? Number(cust.credit_available)
-            : Math.max(0, (Number(cust.credit_limit) || 2500) - (Number(cust.outstanding_balance) || 0)),
-          credit_used: cust.credit_used !== undefined && cust.credit_used !== null
-            ? Number(cust.credit_used)
-            : Math.max(0, (Number(cust.credit_limit) || 2500) - Number(cust.credit_available || 0)),
-          outstanding_balance: Number(cust.outstanding_balance) || 0,
-          order_count: orderCount || 0,
-          last_payment_amount: confirmedPayments[0]?.amount || cust.last_payment_amount,
-          last_payment_date: confirmedPayments[0]?.date ? new Date(confirmedPayments[0].date).toLocaleDateString('en-IN') : cust.last_payment_date,
-        };
-
-        setCustomer(enrichedProfile);
+        setCustomer({
+          ...custData,
+          credit_limit: Number(custData.credit_limit) || 2500,
+          credit_available: Number(custData.credit_available ?? 0),
+          credit_used: Number(custData.credit_used ?? 0),
+          outstanding_balance: Number(custData.outstanding_balance ?? 0),
+          order_count: Number(custData.order_count ?? 0),
+        });
       } catch (err: any) {
         setStatusNotice('Error loading fresh data: ' + err.message);
       } finally {
@@ -372,12 +333,42 @@ function WhatsAppSendContent() {
   } else if (selectedType === 'payment_received' && recentPayments.length === 0) {
     isEligible = false;
     eligibilityReason = 'No confirmed payment transactions found for this customer.';
-  } else if (selectedType === 'first_order' && (customer.order_count || 0) > 0) {
-    isEligible = false;
-    eligibilityReason = `Customer has already placed ${customer.order_count} order(s).`;
-  } else if ((selectedType === 'payment_due' || selectedType === 'payment_overdue') && isSettled) {
+  } else if (selectedType === 'first_order') {
+    if (!isApproved) {
+      isEligible = false;
+      eligibilityReason = 'Account is not approved yet.';
+    } else if ((customer.order_count || 0) > 0) {
+      isEligible = false;
+      eligibilityReason = `Customer has already placed ${customer.order_count} order(s).`;
+    } else if (customer.whatsapp_promo_consent !== true && customer.whatsapp_marketing_consent !== true) {
+      isEligible = false;
+      eligibilityReason = 'Customer has not opted into promotional or first-order follow-up messages.';
+    }
+  } else if (selectedType === 'wholesale_rates') {
+    if (!isApproved) {
+      isEligible = false;
+      eligibilityReason = 'Account is not approved yet.';
+    } else if (!rateText) {
+      isEligible = false;
+      eligibilityReason = 'No wholesale rates published yet.';
+    } else if (customer.whatsapp_promo_consent !== true) {
+      isEligible = false;
+      eligibilityReason = 'Customer has not opted into Daily Wholesale Product Rates (consent respected).';
+    }
+  } else if (selectedType === 'payment_due' && isSettled) {
     isEligible = false;
     eligibilityReason = 'Customer currently has ₹0 outstanding balance (account is fully settled).';
+  } else if (selectedType === 'payment_overdue') {
+    const todayIST = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    if (isSettled) {
+      isEligible = false;
+      eligibilityReason = 'Customer currently has ₹0 outstanding balance.';
+    } else if (!customer.payment_due_date || customer.payment_due_date >= todayIST) {
+      isEligible = false;
+      eligibilityReason = customer.payment_due_date
+        ? `Account is not overdue yet (Due Date: ${customer.payment_due_date}).`
+        : 'No payment due date recorded.';
+    }
   } else if (selectedType === 'cash_collection' && !recentCashRequest) {
     isEligible = false;
     eligibilityReason = 'No active or recent cash collection request found for this customer.';
@@ -399,10 +390,7 @@ function WhatsAppSendContent() {
       return;
     }
     if (!isEligible) {
-      const confirmSend = window.confirm(
-        `This message is marked as ineligible:\n"${eligibilityReason}"\n\nDo you still wish to open WhatsApp and review manually?`
-      );
-      if (!confirmSend) return;
+      return;
     }
     window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
   };
@@ -564,20 +552,20 @@ function WhatsAppSendContent() {
       </div>
 
       {/* Action Buttons */}
-      <div className="flex flex-col sm:flex-row gap-3 pt-2">
+      <div className="flex flex-col sm:flex-row gap-3 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
         <button
           type="button"
           onClick={handleOpenWhatsApp}
-          disabled={!isValidPhone}
-          className="flex-1 py-3.5 bg-[#25D366] hover:bg-[#20ba59] disabled:opacity-50 text-black font-black text-xs uppercase tracking-wider rounded-xl text-center flex items-center justify-center gap-2 shadow-lg transition-transform active:scale-[0.98]"
+          disabled={!isValidPhone || !isEligible}
+          className="flex-1 min-h-[44px] py-3.5 bg-[#25D366] hover:bg-[#20ba59] disabled:opacity-45 disabled:cursor-not-allowed text-black font-black text-xs uppercase tracking-wider rounded-xl text-center flex items-center justify-center gap-2 shadow-lg transition-transform active:scale-[0.98]"
         >
-          <span>📲</span> Open WhatsApp & Send Message
+          <span>📲</span> Open WhatsApp & Review Message
         </button>
 
         <button
           type="button"
           onClick={handleCopy}
-          className="py-3.5 px-5 bg-white/10 hover:bg-white/15 text-white border border-white/10 text-xs font-bold rounded-xl transition-colors"
+          className="min-h-[44px] py-3.5 px-5 bg-white/10 hover:bg-white/15 text-white border border-white/10 text-xs font-bold rounded-xl transition-colors"
         >
           {copied ? '✓ Copied' : '📋 Copy Text'}
         </button>

@@ -39,6 +39,7 @@ interface Order {
   claimed_reward_code?: string;
   status: string;
   delivery_slot?: string;
+  delivery_otp?: string | null;
   items: any[];
 }
 

@@ -272,7 +272,7 @@ export async function POST(request: Request) {
       if (userProfile) {
         const newOutstanding = Math.max(0, (userProfile.outstanding_balance || 0) - amount);
         const newUsed = Math.max(0, (userProfile.credit_used || 0) - amount);
-        const newAvailable = (userProfile.credit_limit || 50000) - newOutstanding;
+        const newAvailable = Math.max(0, (userProfile.credit_limit || 2500) - newOutstanding);
 
         const ledgerEntry = {
           date: new Date().toISOString(),

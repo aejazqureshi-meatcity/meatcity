@@ -1,4 +1,5 @@
-import { createClient } from '@supabase/supabase-js';
+import { getServiceSupabaseClient } from '@/lib/supabase/service';
+import { MEATCITY_CONFIG } from '@/lib/config/business';
 import { generateWhatsAppRateList } from '@/lib/pricing/b2b-pricing-service';
 
 export interface B2BConsentPreferences {
@@ -24,11 +25,7 @@ export interface B2BOnboardingNotification {
 }
 
 function getServiceClient() {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-  return createClient(supabaseUrl, serviceKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
+  return getServiceSupabaseClient();
 }
 
 function normalizePhone(rawPhone?: string): string {
@@ -58,7 +55,7 @@ export function buildRegistrationAckMessage(data: {
     `Your application has been received and is currently under review by our Turbhe Hub onboarding team.\n\n` +
     `*What happens next?*\n` +
     `✓ Business & delivery zone verification\n` +
-    `✓ Initial wholesale credit allocation (up to ₹50,000)\n` +
+    `✓ Initial wholesale credit allocation (₹${MEATCITY_CONFIG.defaultB2BCreditLimit.toLocaleString('en-IN')} starting limit)\n` +
     `✓ Activation of daily paper-rate pricing tier\n\n` +
     `You will receive an approval confirmation as soon as your wholesale portal access is unlocked.\n\n` +
     `👉 *Check application status:* https://www.meatcity.in/pending\n\n` +
@@ -234,15 +231,28 @@ export async function approveB2BPartnerAccount(userId: string, approvedBy: strin
   due.setDate(due.getDate() + 30);
   const dueStr = due.toISOString().split('T')[0];
 
-  // 3. Update database status
+  // 3. Determine initial credit limit:
+  // If user is currently pending and still carries the legacy 50000 registration default (or 0/null),
+  // normalize to ₹2,500 initial limit. Preserve manually adjusted limits if already active.
+  const defaultLimit = MEATCITY_CONFIG.defaultB2BCreditLimit;
+  const rawLimit = Number(user.credit_limit) || 0;
+  const effectiveCreditLimit = !alreadyActive
+    ? (rawLimit > 0 && rawLimit !== 50000 ? rawLimit : defaultLimit)
+    : (rawLimit > 0 ? rawLimit : defaultLimit);
+  const outstandingBal = Number(user.outstanding_balance) || 0;
+  const effectiveCreditAvailable = !alreadyActive
+    ? Math.max(0, effectiveCreditLimit - outstandingBal)
+    : (user.credit_available !== undefined && user.credit_available !== null ? Number(user.credit_available) : Math.max(0, effectiveCreditLimit - outstandingBal));
+
+  // 4. Update database status
   const { error: updateErr } = await supabase
     .from('users')
     .update({
       status: 'active',
-      credit_limit: user.credit_limit || 2500,
-      credit_available: user.credit_available !== undefined && user.credit_available !== null ? user.credit_available : (user.credit_limit || 2500),
+      credit_limit: effectiveCreditLimit,
+      credit_available: effectiveCreditAvailable,
       credit_used: user.credit_used || 0,
-      outstanding_balance: user.outstanding_balance || 0,
+      outstanding_balance: outstandingBal,
       payment_due_date: user.payment_due_date || dueStr,
     })
     .eq('id', userId);
@@ -251,7 +261,21 @@ export async function approveB2BPartnerAccount(userId: string, approvedBy: strin
     throw new Error('Failed to update user status: ' + updateErr.message);
   }
 
-  // 4. In-App Notification (Idempotent - check if already exists)
+  // 4b. Sync auth metadata status cleanly so JWT/session checks match
+  try {
+    await supabase.auth.admin.updateUserById(userId, {
+      user_metadata: {
+        ...(user.user_metadata || {}),
+        status: 'active',
+        credit_limit: effectiveCreditLimit,
+        credit_available: effectiveCreditAvailable,
+      },
+    });
+  } catch (authMetaErr) {
+    console.warn('Auth metadata sync notice on approval:', authMetaErr);
+  }
+
+  // 5. In-App Notification (Idempotent - check if already exists)
   let inAppCreated = false;
   const { data: existingNotifs } = await supabase
     .from('notifications')
@@ -265,7 +289,7 @@ export async function approveB2BPartnerAccount(userId: string, approvedBy: strin
       await supabase.from('notifications').insert({
         user_id: userId,
         title: 'B2B Wholesale Account Approved 🤝',
-        message: 'Welcome to MeatCity Wholesale! Your partner account is approved with ₹50,000 credit limit. Wholesale prices are now active.',
+        message: `Welcome to MeatCity Wholesale! Your partner account is approved with ₹${effectiveCreditLimit.toLocaleString('en-IN')} credit limit. Wholesale prices are now active.`,
         type: 'b2b_approval',
         read: false,
         created_at: new Date().toISOString(),
@@ -276,16 +300,27 @@ export async function approveB2BPartnerAccount(userId: string, approvedBy: strin
     }
   }
 
-  // 5. WhatsApp Notification (Idempotent - only send if not already approved)
+  // Also enrich consent fields from auth.users metadata if missing on public.users row
+  let accountConsent = user.whatsapp_account_consent;
+  if (accountConsent === undefined) {
+    try {
+      const { data: authRes } = await supabase.auth.admin.getUserById(userId);
+      accountConsent = authRes?.user?.user_metadata?.whatsapp_account_consent;
+    } catch {
+      // keep undefined
+    }
+  }
+
+  // 6. WhatsApp Notification (Idempotent - only send if not already approved)
   let whatsappStatus = null;
-  const hasAccountConsent = user.whatsapp_account_consent !== false; // Opted-in by default for transactional updates
+  const hasAccountConsent = accountConsent !== false; // Opted-in by default for transactional updates
 
   if (!alreadyActive && hasAccountConsent && user.phone) {
     const approvalMsg = buildAccountApprovalMessage({
       fullName: user.full_name || 'Partner',
       businessName: user.business_name || user.hotel_name || '',
       email: user.email,
-      creditLimit: user.credit_limit || 2500,
+      creditLimit: effectiveCreditLimit,
     });
 
     whatsappStatus = await dispatchWhatsAppNotification({
@@ -302,7 +337,7 @@ export async function approveB2BPartnerAccount(userId: string, approvedBy: strin
       fullName: user.full_name || 'Partner',
       businessName: user.business_name || user.hotel_name || '',
       email: user.email,
-      creditLimit: user.credit_limit || 2500,
+      creditLimit: effectiveCreditLimit,
     });
     whatsappStatus = {
       success: true,
@@ -315,7 +350,7 @@ export async function approveB2BPartnerAccount(userId: string, approvedBy: strin
   return {
     success: true,
     alreadyApproved: alreadyActive,
-    user: { ...user, status: 'active' },
+    user: { ...user, status: 'active', credit_limit: effectiveCreditLimit, credit_available: effectiveCreditAvailable },
     whatsappStatus,
     inAppNotificationCreated: inAppCreated,
   };
@@ -325,16 +360,49 @@ export async function approveB2BPartnerAccount(userId: string, approvedBy: strin
 // 4. Rate List Broadcast for Consenting Users
 // ==========================================
 
+export async function getAuthMetadataMap(supabase: any): Promise<Map<string, any>> {
+  const map = new Map<string, any>();
+  try {
+    const { data } = await supabase.auth.admin.listUsers({ perPage: 1000 });
+    for (const au of data?.users || []) {
+      map.set(au.id, au.user_metadata || {});
+    }
+  } catch (err) {
+    console.warn('[B2B Onboarding] Auth metadata enrichment notice:', err);
+  }
+  return map;
+}
+
 export async function getConsentingB2BPartners(): Promise<any[]> {
   const supabase = getServiceClient();
-  const { data: users } = await supabase
+  const { data: users, error } = await supabase
     .from('users')
-    .select('id, full_name, business_name, hotel_name, phone, email, whatsapp_promo_consent, whatsapp_account_consent, status')
+    .select('*')
     .eq('user_type', 'b2b')
-    .eq('status', 'active');
+    .in('status', ['active', 'approved']);
 
-  return (users || []).map((u: any) => ({
-    ...u,
-    isSubscribedToDailyRates: u.whatsapp_promo_consent === true,
-  }));
+  if (error) {
+    console.error('[B2B Onboarding] Failed to fetch consenting partners:', error.message);
+    return [];
+  }
+
+  const metaMap = await getAuthMetadataMap(supabase);
+
+  return (users || []).map((u: any) => {
+    const meta = metaMap.get(u.id) || {};
+    const promoConsent = u.whatsapp_promo_consent !== undefined ? u.whatsapp_promo_consent === true : meta.whatsapp_promo_consent === true;
+    const accountConsent = u.whatsapp_account_consent !== undefined ? u.whatsapp_account_consent !== false : meta.whatsapp_account_consent !== false;
+    const creditConsent = u.whatsapp_credit_consent !== undefined ? u.whatsapp_credit_consent !== false : meta.whatsapp_credit_consent !== false;
+    const marketingConsent = u.whatsapp_marketing_consent !== undefined ? u.whatsapp_marketing_consent === true : meta.whatsapp_marketing_consent === true;
+
+    return {
+      ...u,
+      hotel_name: u.hotel_name || meta.hotel_name || '',
+      whatsapp_account_consent: accountConsent,
+      whatsapp_credit_consent: creditConsent,
+      whatsapp_promo_consent: promoConsent,
+      whatsapp_marketing_consent: marketingConsent,
+      isSubscribedToDailyRates: promoConsent,
+    };
+  });
 }

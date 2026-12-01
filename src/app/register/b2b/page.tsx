@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { TextInput } from '@/components/ui/TextInput';
 import { PrimaryButton } from '@/components/ui/Button';
+import { MEATCITY_CONFIG } from '@/lib/config/business';
 
 export default function RegisterB2B() {
   const [formData, setFormData] = useState({
@@ -83,9 +84,9 @@ export default function RegisterB2B() {
           address: fullAddress,
           shop_address: fullAddress,
           expected_monthly_volume: formData.monthlyEstimate,
-          credit_limit: 50000,
+          credit_limit: MEATCITY_CONFIG.defaultB2BCreditLimit,
           outstanding_balance: 0,
-          credit_available: 50000,
+          credit_available: MEATCITY_CONFIG.defaultB2BCreditLimit,
           credit_used: 0,
           ledger: [],
           whatsapp_account_consent: whatsappAccountConsent,
@@ -103,12 +104,15 @@ export default function RegisterB2B() {
       return;
     }
 
-    // Trigger Registration Acknowledgement in background (In-app + WhatsApp + Telegram Assistant)
+    // Await Registration Acknowledgement & Telegram Notification (bounded timeout so Telegram issues never block signup)
     if (data.user?.id) {
       try {
-        fetch('/api/b2b/registration-ack', {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 8000);
+        await fetch('/api/b2b/registration-ack', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
             userId: data.user.id,
             phone: formData.phone,
@@ -123,9 +127,10 @@ export default function RegisterB2B() {
             promoConsent: whatsappPromoConsent,
             marketingConsent: whatsappMarketingConsent,
           }),
-        }).catch(err => console.warn('Registration acknowledgement background notice:', err));
+        });
+        clearTimeout(timeoutId);
       } catch (ackErr) {
-        console.warn('Registration acknowledgement trigger notice:', ackErr);
+        console.warn('Registration acknowledgement notice:', ackErr);
       }
     }
 

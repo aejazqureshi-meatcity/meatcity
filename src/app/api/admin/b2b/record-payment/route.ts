@@ -1,16 +1,9 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { getServiceSupabaseClient } from '@/lib/supabase/service';
 import { notifyPaymentReceived } from '@/lib/telegram/business-assistant';
 
 export const dynamic = 'force-dynamic';
-
-function getServiceClient() {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-  return createClient(supabaseUrl, serviceKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-}
+export const fetchCache = 'force-no-store';
 
 export async function POST(request: Request) {
   try {
@@ -22,7 +15,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Valid userId and positive amount are required.' }, { status: 400 });
     }
 
-    const supabase = getServiceClient();
+    const supabase = getServiceSupabaseClient();
 
     // 1. Fetch current user balance
     const { data: user, error: userErr } = await supabase
@@ -37,7 +30,7 @@ export async function POST(request: Request) {
 
     const prevBalance = Number(user.outstanding_balance) || 0;
     const prevUsed = Number(user.credit_used) || 0;
-    const limit = Number(user.credit_limit) || 50000;
+    const limit = Number(user.credit_limit) || 2500;
 
     const newOutstanding = Math.max(0, prevBalance - numAmount);
     const newUsed = Math.max(0, prevUsed - numAmount);

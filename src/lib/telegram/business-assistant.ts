@@ -1,4 +1,4 @@
-import { createClient } from '@supabase/supabase-js';
+import { getServiceSupabaseClient } from '@/lib/supabase/service';
 
 export interface TelegramInlineButton {
   text: string;
@@ -13,11 +13,111 @@ export interface BusinessAlertOptions {
 }
 
 function getServiceClient() {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-  return createClient(supabaseUrl, serviceKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
+  return getServiceSupabaseClient();
+}
+
+export interface TelegramEventRecord {
+  key: string;
+  eventType: 'b2b_registration' | 'b2b_approval';
+  entityId: string;
+  status: 'sent' | 'failed';
+  messageId?: number;
+  error?: string;
+  attempts: number;
+  updatedAt: string;
+  businessName?: string;
+  ownerName?: string;
+  phone?: string;
+}
+
+const TELE_INDEX_KEY = 'tele_biz_event_index';
+
+export async function recordTelegramBusinessEvent(record: Omit<TelegramEventRecord, 'key' | 'updatedAt'>): Promise<void> {
+  try {
+    const supabase = getServiceClient();
+    const now = new Date().toISOString();
+    const key = `tele_biz_${record.eventType}_${record.entityId}`;
+    const fullRecord: TelegramEventRecord = {
+      ...record,
+      key,
+      updatedAt: now,
+    };
+
+    await supabase
+      .from('admin_settings')
+      .upsert(
+        { key, value: JSON.stringify(fullRecord), updated_at: now },
+        { onConflict: 'key' }
+      );
+
+    // Maintain compact recent-index (max 50 keys) for fast admin dashboard status display
+    const { data: idxRow } = await supabase
+      .from('admin_settings')
+      .select('value')
+      .eq('key', TELE_INDEX_KEY)
+      .maybeSingle();
+
+    let keys: string[] = [];
+    if (idxRow?.value) {
+      try {
+        const parsed = JSON.parse(idxRow.value);
+        if (Array.isArray(parsed)) keys = parsed;
+      } catch {
+        keys = [];
+      }
+    }
+    const nextKeys = [key, ...keys.filter(k => k !== key)].slice(0, 50);
+    await supabase
+      .from('admin_settings')
+      .upsert(
+        { key: TELE_INDEX_KEY, value: JSON.stringify(nextKeys), updated_at: now },
+        { onConflict: 'key' }
+      );
+  } catch (err) {
+    console.warn('[Telegram Event Tracking] Persist notice:', err);
+  }
+}
+
+export async function getTelegramBusinessEvent(
+  eventType: 'b2b_registration' | 'b2b_approval',
+  entityId: string
+): Promise<TelegramEventRecord | null> {
+  try {
+    const supabase = getServiceClient();
+    const key = `tele_biz_${eventType}_${entityId}`;
+    const { data } = await supabase
+      .from('admin_settings')
+      .select('value')
+      .eq('key', key)
+      .maybeSingle();
+
+    if (!data?.value) return null;
+    return JSON.parse(data.value) as TelegramEventRecord;
+  } catch {
+    return null;
+  }
+}
+
+export async function getAllTelegramBusinessEvents(): Promise<TelegramEventRecord[]> {
+  try {
+    const supabase = getServiceClient();
+    const { data } = await supabase
+      .from('admin_settings')
+      .select('key, value')
+      .like('key', 'tele_biz_b2b_%');
+
+    const records: TelegramEventRecord[] = [];
+    for (const row of data || []) {
+      try {
+        if (row.value) records.push(JSON.parse(row.value));
+      } catch {
+        // skip malformed entry
+      }
+    }
+    return records.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -52,56 +152,80 @@ export function buildWhatsAppClickUrl(phone: string, text: string): string {
 
 /**
  * Dispatches a message to the owner via Bot 2 (MeatCity Business Assistant)
+ * Includes bounded retries (2 attempts) for transient network/5xx issues.
  * Never throws exceptions that could block core workflows.
  */
 export async function sendBusinessTelegramMessage(
   text: string,
   options?: BusinessAlertOptions,
   customChatId?: string
-): Promise<{ success: boolean; messageId?: number; error?: string }> {
-  try {
-    const token = process.env.TELEGRAM_BUSINESS_BOT_TOKEN;
-    const chatId = customChatId || process.env.TELEGRAM_BUSINESS_CHAT_ID;
+): Promise<{ success: boolean; messageId?: number; error?: string; attempts: number }> {
+  const token = process.env.TELEGRAM_BUSINESS_BOT_TOKEN;
+  const chatId = customChatId || process.env.TELEGRAM_BUSINESS_CHAT_ID;
 
-    if (!token || !chatId) {
-      console.warn('[Telegram Business Assistant] Missing TELEGRAM_BUSINESS_BOT_TOKEN or TELEGRAM_BUSINESS_CHAT_ID.');
-      return { success: false, error: 'Telegram Business Bot credentials not configured.' };
-    }
-
-    const payload: any = {
-      chat_id: chatId,
-      text: text,
-      parse_mode: 'HTML',
-      disable_web_page_preview: true,
+  if (!token || !chatId) {
+    const missing = [!token ? 'TELEGRAM_BUSINESS_BOT_TOKEN' : '', !chatId ? 'TELEGRAM_BUSINESS_CHAT_ID' : '']
+      .filter(Boolean)
+      .join(', ');
+    console.warn(`[Telegram Business Assistant] Missing env var(s): ${missing}`);
+    return {
+      success: false,
+      attempts: 0,
+      error: `Telegram Business Bot credentials not configured (${missing}).`,
     };
-
-    if (options?.replyMarkup) {
-      payload.reply_markup = options.replyMarkup;
-    }
-
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 7000);
-
-    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    });
-    clearTimeout(timeoutId);
-
-    const data = await res.json();
-    if (!res.ok || !data.ok) {
-      const errMsg = data.description || `HTTP ${res.status}`;
-      console.error('[Telegram Business Assistant] API error:', errMsg);
-      return { success: false, error: errMsg };
-    }
-
-    return { success: true, messageId: data.result?.message_id };
-  } catch (err: any) {
-    console.error('[Telegram Business Assistant] Request exception:', err.message || err);
-    return { success: false, error: err.message || 'Network error' };
   }
+
+  const payload: any = {
+    chat_id: chatId,
+    text,
+    parse_mode: 'HTML',
+    disable_web_page_preview: true,
+  };
+
+  if (options?.replyMarkup) {
+    payload.reply_markup = options.replyMarkup;
+  }
+
+  const maxAttempts = 2;
+  let lastError = 'Unknown Telegram API error';
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 6000);
+
+      const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+        cache: 'no-store',
+      });
+      clearTimeout(timeoutId);
+
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        return { success: true, messageId: data.result?.message_id, attempts: attempt };
+      }
+
+      lastError = data.description || `HTTP ${res.status}`;
+      console.error(`[Telegram Business Assistant] API error (attempt ${attempt}/${maxAttempts}):`, lastError);
+
+      // Do not retry client configuration/chat errors (4xx except 429)
+      if (res.status >= 400 && res.status < 500 && res.status !== 429) {
+        return { success: false, error: lastError, attempts: attempt };
+      }
+    } catch (err: any) {
+      lastError = err?.name === 'AbortError' ? 'Telegram API request timeout' : (err?.message || 'Network error');
+      console.error(`[Telegram Business Assistant] Request exception (attempt ${attempt}/${maxAttempts}):`, lastError);
+    }
+
+    if (attempt < maxAttempts) {
+      await new Promise(resolve => setTimeout(resolve, 600));
+    }
+  }
+
+  return { success: false, error: lastError, attempts: maxAttempts };
 }
 
 // ==========================================
@@ -360,7 +484,7 @@ export function buildInactiveCustomerWhatsAppMessage(params: {
     `Greetings from MeatCity Turbhe Hub.\n\n` +
     `We noticed it's been a few days since your last order for ${params.businessName}.\n\n` +
     `Tomorrow morning's fresh batch cuts (Whole chicken, Breast Boneless, Curry cut) are ready for dispatch.\n\n` +
-    `Check today's published wholesale prices and book before 10:00 PM for 6:00 AM delivery:\n` +
+    `Check today's published wholesale prices and place your order online:\n` +
     `${catUrl}\n\n` +
     `Need a custom sample cut? Reply directly to connect with our Turbhe dispatch team.\n\n` +
     `MeatCity — Meat that matters.`
@@ -371,73 +495,150 @@ export function buildInactiveCustomerWhatsAppMessage(params: {
 // Action Alert Dispatches (Phase 5 - 17)
 // ==========================================
 
-export async function notifyNewB2BRegistration(applicant: {
-  id?: string;
-  business_name?: string;
-  full_name?: string;
-  hotel_name?: string;
-  phone?: string;
-  shop_address?: string;
-  pincode?: string;
-  daily_kg?: number | string;
-  whatsapp_account_consent?: boolean;
-  whatsapp_credit_consent?: boolean;
-  whatsapp_promo_consent?: boolean;
-  whatsapp_marketing_consent?: boolean;
-  created_at?: string;
-}) {
-  const istTime = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
-  const biz = applicant.business_name || 'Wholesale Partner';
+function escapeTelegramHtml(str?: string): string {
+  if (!str) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+export async function notifyNewB2BRegistration(
+  applicant: {
+    id?: string;
+    business_name?: string;
+    full_name?: string;
+    hotel_name?: string;
+    phone?: string;
+    shop_address?: string;
+    pincode?: string;
+    daily_kg?: number | string;
+    expected_monthly_volume?: number | string;
+    status?: string;
+    whatsapp_account_consent?: boolean;
+    whatsapp_credit_consent?: boolean;
+    whatsapp_promo_consent?: boolean;
+    whatsapp_marketing_consent?: boolean;
+    created_at?: string;
+  },
+  options?: { forceRetry?: boolean }
+) {
+  const entityId = applicant.id || normalizeIndianPhone(applicant.phone) || 'unknown';
+
+  // Idempotency guard: prevent duplicate registration notifications unless manual recovery/retry requested
+  if (!options?.forceRetry && applicant.id) {
+    const existing = await getTelegramBusinessEvent('b2b_registration', applicant.id);
+    if (existing && existing.status === 'sent') {
+      return { success: true, duplicatePrevented: true, messageId: existing.messageId, attempts: 0 };
+    }
+  }
+
+  const regDate = applicant.created_at ? new Date(applicant.created_at) : new Date();
+  const istTime = isNaN(regDate.getTime())
+    ? new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })
+    : regDate.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
+
+  const biz = applicant.business_name || applicant.hotel_name || 'Wholesale Partner';
   const owner = applicant.full_name || 'Partner';
   const phone = applicant.phone || '';
+  const monthlyReq = applicant.expected_monthly_volume || applicant.daily_kg || 'Not specified';
+  const appStatus =
+    applicant.status === 'active' || applicant.status === 'approved'
+      ? 'Approved & Active'
+      : applicant.status === 'rejected'
+      ? 'Rejected'
+      : 'Under Review';
+
+  const accountConsent = applicant.whatsapp_account_consent === true;
+  const creditConsent = applicant.whatsapp_credit_consent === true;
+  const promoConsent = applicant.whatsapp_promo_consent === true;
+  const marketingConsent = applicant.whatsapp_marketing_consent === true;
 
   const welcomeText = buildWelcomeWhatsAppMessage({
     ownerName: owner,
     businessName: biz,
   });
-  const welcomeUrl = buildWhatsAppClickUrl(phone, welcomeText);
+  const cleanPhone = normalizeIndianPhone(phone);
   const adminBaseUrl = 'https://www.meatcity.in/admin';
+  const welcomeButtonUrl =
+    cleanPhone.length >= 10 && accountConsent
+      ? buildWhatsAppClickUrl(phone, welcomeText)
+      : `${adminBaseUrl}/whatsapp-send?type=welcome&userId=${encodeURIComponent(entityId)}`;
+
+  const reviewAppUrl = applicant.id
+    ? `${adminBaseUrl}?tab=approvals&highlight=${encodeURIComponent(applicant.id)}`
+    : `${adminBaseUrl}?tab=approvals`;
+  const customerDetailsUrl = applicant.id
+    ? `${adminBaseUrl}/customers/${encodeURIComponent(applicant.id)}`
+    : `${adminBaseUrl}?tab=customers`;
 
   const text = (
     `🆕 <b>NEW B2B CUSTOMER REGISTRATION</b>\n\n` +
-    `🏢 <b>Business:</b> ${biz}\n` +
-    `👤 <b>Owner:</b> ${owner}\n` +
-    (applicant.hotel_name ? `🍽️ <b>Restaurant:</b> ${applicant.hotel_name}\n` : '') +
-    `📞 <b>Mobile:</b> ${phone || 'N/A'}\n` +
-    `📍 <b>Location:</b> ${applicant.shop_address || 'Navi Mumbai'}\n` +
-    `📮 <b>PIN Code:</b> ${applicant.pincode || '400705'}\n` +
-    `📦 <b>Expected Requirement:</b> ${applicant.daily_kg || 15} kg/day\n` +
+    `👤 <b>Owner Name:</b> ${escapeTelegramHtml(owner)}\n` +
+    `🏢 <b>Business Name:</b> ${escapeTelegramHtml(biz)}\n` +
+    `🍽️ <b>Restaurant Name:</b> ${escapeTelegramHtml(applicant.hotel_name || 'Not specified')}\n` +
+    `📱 <b>Registered WhatsApp:</b> ${escapeTelegramHtml(phone || 'N/A')}\n` +
+    `📍 <b>Business Location:</b> ${escapeTelegramHtml(applicant.shop_address || 'Navi Mumbai')}\n` +
+    `📮 <b>Delivery PIN Code:</b> ${escapeTelegramHtml(applicant.pincode || 'Not specified')}\n` +
+    `📦 <b>Expected Monthly Requirement:</b> ${escapeTelegramHtml(String(monthlyReq))}\n` +
     `⏱️ <b>Registration Time:</b> ${istTime} IST\n` +
-    `📋 <b>Application Status:</b> Under Review\n\n` +
+    `📋 <b>Application Status:</b> ${appStatus}\n\n` +
     `<b>Communication Preferences:</b>\n` +
-    `• Account Alerts: ${applicant.whatsapp_account_consent !== false ? '✓ Yes' : 'Off'}\n` +
-    `• Credit/Payments: ${applicant.whatsapp_credit_consent !== false ? '✓ Yes' : 'Off'}\n` +
-    `• Daily Product Rates: ${applicant.whatsapp_promo_consent === true ? '✓ Subscribed' : 'Off'}\n` +
-    `• Offers & Follow-ups: ${applicant.whatsapp_marketing_consent === true ? '✓ Subscribed' : 'Off'}`
+    `• Account Alerts: ${accountConsent ? '✓ Opted In' : '✗ Not Selected'}\n` +
+    `• Credit & Payments: ${creditConsent ? '✓ Opted In' : '✗ Not Selected'}\n` +
+    `• Daily Product Rates: ${promoConsent ? '✓ Subscribed' : '✗ Not Selected'}\n` +
+    `• Promotional Offers: ${marketingConsent ? '✓ Subscribed' : '✗ Not Selected'}`
   );
 
-  return sendBusinessTelegramMessage(text, {
+  const result = await sendBusinessTelegramMessage(text, {
     replyMarkup: {
       inline_keyboard: [
         [
-          { text: '💬 Send Welcome Message', url: welcomeUrl },
-          { text: '🔍 Review Application', url: `${adminBaseUrl}?tab=approvals` },
+          {
+            text: accountConsent ? '💬 Send Welcome Message' : '💬 Welcome (Check Consent)',
+            url: welcomeButtonUrl,
+          },
+          { text: '🔍 Review Application', url: reviewAppUrl },
         ],
         [
-          { text: '👤 View Customer Details', url: `${adminBaseUrl}?tab=customers` },
+          { text: '👤 View Customer Details', url: customerDetailsUrl },
         ],
       ],
     },
   });
+
+  await recordTelegramBusinessEvent({
+    eventType: 'b2b_registration',
+    entityId,
+    status: result.success ? 'sent' : 'failed',
+    messageId: result.messageId,
+    error: result.error,
+    attempts: result.attempts,
+    businessName: biz,
+    ownerName: owner,
+    phone,
+  });
+
+  return result;
 }
 
-export async function notifyB2BApproval(partner: {
-  id: string;
-  business_name?: string;
-  full_name?: string;
-  phone?: string;
-  credit_limit?: number;
-}) {
+export async function notifyB2BApproval(
+  partner: {
+    id: string;
+    business_name?: string;
+    full_name?: string;
+    phone?: string;
+    credit_limit?: number;
+  },
+  options?: { forceRetry?: boolean }
+) {
+  if (!options?.forceRetry) {
+    const existing = await getTelegramBusinessEvent('b2b_approval', partner.id);
+    if (existing && existing.status === 'sent') {
+      return { success: true, duplicatePrevented: true, messageId: existing.messageId, attempts: 0 };
+    }
+  }
+
   const istTime = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
   const biz = partner.business_name || 'Wholesale Partner';
   const owner = partner.full_name || 'Partner';
@@ -455,16 +656,17 @@ export async function notifyB2BApproval(partner: {
 
   const text = (
     `🍗 <b>B2B CUSTOMER APPROVED</b>\n\n` +
-    `🏢 <b>Business:</b> ${biz}\n` +
-    `👤 <b>Owner:</b> ${owner}\n` +
-    `📞 <b>Mobile:</b> ${phone || 'N/A'}\n` +
+    `🏢 <b>Business:</b> ${escapeTelegramHtml(biz)}\n` +
+    `👤 <b>Owner:</b> ${escapeTelegramHtml(owner)}\n` +
+    `📞 <b>Mobile:</b> ${escapeTelegramHtml(phone || 'N/A')}\n` +
     `⏱️ <b>Approval Time:</b> ${istTime} IST\n` +
     `🛡️ <b>Account Status:</b> Approved\n` +
     `🔓 <b>Wholesale Access:</b> Active (Credit Line: ₹${credit})\n` +
+    `🛒 <b>Catalogue Link:</b> ${catUrl}\n` +
     `📦 <b>First Order:</b> Not yet placed`
   );
 
-  return sendBusinessTelegramMessage(text, {
+  const result = await sendBusinessTelegramMessage(text, {
     replyMarkup: {
       inline_keyboard: [
         [
@@ -472,11 +674,25 @@ export async function notifyB2BApproval(partner: {
           { text: '📊 Share Latest Rates', url: `${adminBaseUrl}?tab=daily-rates` },
         ],
         [
-          { text: '👤 View Customer Details', url: `${adminBaseUrl}?tab=customers` },
+          { text: '👤 View Customer Details', url: `${adminBaseUrl}/customers/${encodeURIComponent(partner.id)}` },
         ],
       ],
     },
   });
+
+  await recordTelegramBusinessEvent({
+    eventType: 'b2b_approval',
+    entityId: partner.id,
+    status: result.success ? 'sent' : 'failed',
+    messageId: result.messageId,
+    error: result.error,
+    attempts: result.attempts,
+    businessName: biz,
+    ownerName: owner,
+    phone,
+  });
+
+  return result;
 }
 
 export async function notifyLowCredit(partner: {
@@ -728,9 +944,9 @@ export async function generateDailyBusinessSummary(): Promise<string> {
   // 2. Orders & Conversions
   const { data: orders } = await supabase
     .from('orders')
-    .select('customer_id, status, total, created_at');
+    .select('customer_id, user_id, status, total, created_at');
 
-  const customerOrderSet = new Set((orders || []).map(o => o.customer_id).filter(Boolean));
+  const customerOrderSet = new Set((orders || []).map(o => o.customer_id || o.user_id).filter(Boolean));
   const awaitingFirstOrder = activeB2B.filter(u => !customerOrderSet.has(u.id));
 
   // 3. Cash Collections

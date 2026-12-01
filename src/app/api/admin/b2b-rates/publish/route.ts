@@ -37,10 +37,10 @@ export async function POST(request: Request) {
       await notifyWholesaleRatesPublished({
         paperRate,
         effectiveDate,
-        updatedProductsCount: result.updatedCount || 0,
-        sampleItems: (result.updatedProducts || []).map((p: any) => ({
-          name: p.name,
-          price: p.price_b2b,
+        updatedProductsCount: result.updatedProductsCount || 0,
+        sampleItems: (result.snapshot || []).map((p: any) => ({
+          name: p.productName || p.name,
+          price: p.newB2BPrice ?? p.price_b2b,
           unit: p.unit || 'kg',
         })),
       });

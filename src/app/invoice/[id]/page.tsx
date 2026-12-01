@@ -29,6 +29,8 @@ interface Order {
   total: number;
   payment_method: string;
   payment_status: string;
+  status?: string;
+  delivery_otp?: string | null;
   delivery_slot?: string;
   coupon_code?: string;
   coupon_discount?: number;

@@ -1,21 +1,19 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { getServiceSupabaseClient } from '@/lib/supabase/service';
 import {
   generateDailyBusinessSummary,
   buildWelcomeWhatsAppMessage,
+  buildApprovalWhatsAppMessage,
   buildWhatsAppClickUrl,
   sendBusinessTelegramMessage,
 } from '@/lib/telegram/business-assistant';
 import { generateWhatsAppRateList } from '@/lib/pricing/b2b-pricing-service';
 
 export const dynamic = 'force-dynamic';
+export const fetchCache = 'force-no-store';
 
 function getServiceClient() {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-  return createClient(supabaseUrl, serviceKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
+  return getServiceSupabaseClient();
 }
 
 const ADMIN_URL = 'https://www.meatcity.in/admin';
@@ -61,13 +59,23 @@ export async function GET() {
   return NextResponse.json({
     status: 'online',
     bot: 'MeatCityBusinessAssistant_bot',
+    token_configured: !!process.env.TELEGRAM_BUSINESS_BOT_TOKEN,
     chat_id_configured: !!process.env.TELEGRAM_BUSINESS_CHAT_ID,
+    webhook_secret_configured: !!process.env.TELEGRAM_BUSINESS_WEBHOOK_SECRET,
     timestamp: new Date().toISOString(),
   });
 }
 
 export async function POST(request: Request) {
   try {
+    const expectedSecret = process.env.TELEGRAM_BUSINESS_WEBHOOK_SECRET;
+    if (expectedSecret) {
+      const incomingSecret = request.headers.get('x-telegram-bot-api-secret-token');
+      if (incomingSecret && incomingSecret !== expectedSecret) {
+        return NextResponse.json({ error: 'Invalid webhook secret token' }, { status: 403 });
+      }
+    }
+
     const update = await request.json();
     const authorizedChatId = String(process.env.TELEGRAM_BUSINESS_CHAT_ID || '708951705');
 
@@ -565,7 +573,7 @@ export async function POST(request: Request) {
       const buttons: any[] = overdueUsers.slice(0, 4).map(u => [
         {
           text: `💬 Remind Overdue: ${u.business_name?.slice(0, 14) || 'Partner'}`,
-          url: `${ADMIN_URL}/whatsapp-send?type=payment_due&userId=${u.id}`,
+          url: `${ADMIN_URL}/whatsapp-send?type=payment_overdue&userId=${u.id}`,
         },
       ]);
       buttons.push([{ text: '📖 View Customer Directory', url: `${ADMIN_URL}?tab=customers` }]);

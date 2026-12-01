@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import Link from 'next/link';
+import { buildOnboardingSupportWhatsAppUrl } from '@/lib/config/business';
 
 interface UserProfile {
   id: string;
@@ -68,6 +69,19 @@ export default function PendingApproval() {
       };
 
       setProfile(currentProfile);
+
+      // Ensure registration acknowledgement & Telegram notification ran even if mobile redirect closed early
+      if (currentProfile.user_type === 'b2b' && currentProfile.status === 'pending') {
+        const ackKey = `meatcity_reg_ack_${currentProfile.id}`;
+        if (typeof window !== 'undefined' && !sessionStorage.getItem(ackKey)) {
+          sessionStorage.setItem(ackKey, '1');
+          fetch('/api/b2b/registration-ack', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ userId: currentProfile.id }),
+          }).catch(() => {});
+        }
+      }
 
       const isUserApproved = currentProfile.status === 'active' || currentProfile.status === 'approved';
       if (isUserApproved) {
@@ -255,12 +269,15 @@ export default function PendingApproval() {
       </div>
 
       {/* Footer Support Actions */}
-      <div className="w-full space-y-3">
+      <div className="w-full space-y-3 pb-[env(safe-area-inset-bottom)]">
         <a
-          href="https://wa.me/919920000000?text=Hello%20MeatCity%20Team,%20I%20have%20registered%20for%20a%20B2B%20wholesale%20account%20and%20would%20like%20to%20follow%20up%20on%20my%20application."
+          href={buildOnboardingSupportWhatsAppUrl({
+            businessName: profile?.business_name,
+            referenceId: profile?.id,
+          })}
           target="_blank"
           rel="noopener noreferrer"
-          className="w-full py-3 bg-[#25D366]/15 hover:bg-[#25D366]/25 border border-[#25D366]/40 text-[#25D366] text-xs font-black uppercase rounded-xl flex items-center justify-center gap-2 transition-colors"
+          className="w-full py-3.5 px-4 bg-[#25D366]/15 hover:bg-[#25D366]/25 border border-[#25D366]/40 text-[#15803d] dark:text-[#25D366] text-xs font-black uppercase rounded-xl flex items-center justify-center gap-2 transition-colors min-h-[44px]"
         >
           <span>💬</span> Chat With Onboarding Team
         </a>

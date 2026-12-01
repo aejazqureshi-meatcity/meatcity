@@ -45,6 +45,13 @@ interface UserProfile {
   last_payment_date?: string;
   ledger?: any[];
   created_at?: string;
+  hotel_name?: string;
+  pincode?: string;
+  expected_monthly_volume?: string;
+  whatsapp_account_consent?: boolean;
+  whatsapp_credit_consent?: boolean;
+  whatsapp_promo_consent?: boolean;
+  whatsapp_marketing_consent?: boolean;
 }
 
 interface OrderItem {
@@ -84,13 +91,18 @@ export default function AdminDashboard() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const isMountedRef = useRef(false);
 
-  // Sync activeTab from URL search param on client mount (avoids SSR hydration mismatch)
+  // Sync activeTab & highlight param from URL search param on client mount (avoids SSR hydration mismatch)
+  const [highlightedUserId, setHighlightedUserId] = useState<string | null>(null);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const tabParam = params.get('tab');
+    const highlightParam = params.get('highlight');
     const validTabs = ['dashboard', 'approvals', 'customers', 'cash-collection', 'products', 'categories', 'orders', 'deliveries', 'analytics', 'settings', 'payments', 'pincodes', 'coupons', 'reviews', 'ai-sales', 'loyalty', 'daily-rates', 'b2b-onboarding', 'telegram-assistant'];
     if (tabParam && validTabs.includes(tabParam)) {
       setActiveTab(tabParam as any);
+    }
+    if (highlightParam) {
+      setHighlightedUserId(highlightParam);
     }
   }, []);
 
@@ -164,6 +176,11 @@ export default function AdminDashboard() {
       ? Number(customer.credit_used)
       : Math.max(0, limit - avail);
 
+    const ledgerPayments = Array.isArray(customer.ledger)
+      ? customer.ledger.filter((e: any) => Number(e.credit) > 0).slice().reverse()
+      : [];
+    const latestLedgerPay = ledgerPayments[0];
+
     setSelectedCustomerForWhatsApp({
       id: customer.id,
       full_name: customer.full_name || customer.name || '',
@@ -177,9 +194,10 @@ export default function AdminDashboard() {
       credit_available: avail,
       outstanding_balance: balance,
       payment_due_date: customer.payment_due_date,
-      last_payment_date: customer.last_payment_date,
-      last_payment_amount: customer.last_payment_amount || customer.last_payment,
-      order_count: customer.orderCount || customer.order_count || orders.filter(o => o.user_id === customer.id).length,
+      last_payment_date: customer.last_payment_date || (latestLedgerPay?.date ? new Date(latestLedgerPay.date).toLocaleDateString('en-IN') : undefined),
+      last_payment_amount: customer.last_payment_amount || customer.last_payment || latestLedgerPay?.credit,
+      ledger: customer.ledger,
+      order_count: customer.orderCount ?? customer.order_count ?? orders.filter(o => o.status !== 'Cancelled' && ((o as any).customer_id === customer.id || o.user_id === customer.id)).length,
       total_spend: customer.totalSpend || customer.total_spend,
       whatsapp_account_consent: customer.whatsapp_account_consent,
       whatsapp_credit_consent: customer.whatsapp_credit_consent,
@@ -238,6 +256,53 @@ export default function AdminDashboard() {
   const [testingBot, setTestingBot] = useState(false);
   const [lastBotTestResult, setLastBotTestResult] = useState<string | null>(null);
   const [selectedTemplateKey, setSelectedTemplateKey] = useState('welcome');
+  const [telegramRecoveryData, setTelegramRecoveryData] = useState<{
+    credentials?: { tokenConfigured: boolean; chatIdConfigured: boolean; webhookSecretConfigured: boolean };
+    records: any[];
+  } | null>(null);
+  const [telegramRecoveryLoading, setTelegramRecoveryLoading] = useState(false);
+  const [retryingTelegramKey, setRetryingTelegramKey] = useState<string | null>(null);
+
+  const loadTelegramRecoveryData = async () => {
+    setTelegramRecoveryLoading(true);
+    try {
+      const res = await fetch('/api/admin/telegram/recover-registration', { cache: 'no-store' });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
+        setTelegramRecoveryData({
+          credentials: json.credentials,
+          records: json.records || [],
+        });
+      }
+    } catch (err) {
+      console.warn('Failed to load Telegram delivery tracking:', err);
+    } finally {
+      setTelegramRecoveryLoading(false);
+    }
+  };
+
+  const handleRecoverTelegramNotification = async (userId: string, eventType: 'b2b_registration' | 'b2b_approval') => {
+    const key = `${eventType}:${userId}`;
+    setRetryingTelegramKey(key);
+    try {
+      const res = await fetch('/api/admin/telegram/recover-registration', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, eventType }),
+      });
+      const json = await res.json();
+      if (!res.ok || json.error) {
+        showToast(json.error || 'Failed to recover Telegram notification', 'error');
+      } else {
+        showToast(json.message || 'Telegram notification sent!', 'success');
+        await loadTelegramRecoveryData();
+      }
+    } catch (err: any) {
+      showToast(err.message || 'Network error recovering notification', 'error');
+    } finally {
+      setRetryingTelegramKey(null);
+    }
+  };
 
   const handleTestTelegramBot = async () => {
     setTestingBot(true);
@@ -347,6 +412,8 @@ export default function AdminDashboard() {
   const [editingCoupon, setEditingCoupon] = useState<any | null>(null);
   
   // Dashboard & Analytics metrics
+  const [dataLoadError, setDataLoadError] = useState<string | null>(null);
+  const [latestPaperRate, setLatestPaperRate] = useState<number | null>(null);
   const [stats, setStats] = useState({
     todaySales: 0,
     weeklySales: 0,
@@ -357,7 +424,11 @@ export default function AdminDashboard() {
     totalOrders: 0,
     activeOrders: 0,
     pendingB2B: 0,
+    approvedB2B: 0,
+    totalB2B: 0,
+    totalB2C: 0,
     totalCustomers: 0,
+    deliveryPartnersCount: 0,
     pendingPayments: 0,
     todayOrdersCount: 0,
     totalProductsCount: 0,
@@ -366,7 +437,7 @@ export default function AdminDashboard() {
 
   // Credit Balance Modifiers
   const [editingLimitUserId, setEditingLimitUserId] = useState<string | null>(null);
-  const [newLimitAmount, setNewLimitAmount] = useState<number>(50000);
+  const [newLimitAmount, setNewLimitAmount] = useState<number>(2500);
 
   // Selected User for Collections and Ledgers
   const [selectedB2BUserForPayment, setSelectedB2BUserForPayment] = useState<UserProfile | null>(null);
@@ -485,193 +556,232 @@ export default function AdminDashboard() {
   const supabase = createClient();
 
   const loadData = async () => {
-    // 1. Fetch Users
-    const { data: usersData } = await supabase.from('users').select('*').order('created_at', { ascending: false });
-    const uList = usersData || [];
-    setUsers(uList);
-
-    // 2. Fetch Products
-    const { data: productsData } = await supabase.from('products').select('*');
-    const parsedProducts = (productsData || []).map((prod: any) => {
-      let parsedVariants = [];
-      try {
-        parsedVariants = prod.variants 
-          ? (typeof prod.variants === 'string' ? JSON.parse(prod.variants) : prod.variants) 
-          : [];
-      } catch (e) {
-        parsedVariants = [];
-      }
-
-      return {
-        ...prod,
-        variants: parsedVariants,
-        stock_status: prod.stock_status || 'Available'
-      };
-    });
-    setProducts(parsedProducts);
-
-    // 3. Fetch Categories
-    const { data: catData } = await supabase.from('categories').select('*');
-    const rawCategories = catData || [];
-    setCategories(
-      rawCategories
-        .filter((c: any) => {
-          if (!c) return false;
-          const val = typeof c === 'string' ? c : (c.name || c.id || '');
-          return typeof val === 'string' && !val.startsWith('COUPON_');
-        })
-        .map((c: any) => (typeof c === 'string' ? c : (c.name || c.id || '')))
-    );
-
-    // 4. Fetch Orders
-    const { data: ordersData } = await supabase.from('orders').select('*').order('created_at', { ascending: false });
-    const oList = ordersData || [];
-    currentOrdersRef.current = oList;
-    setOrders(oList);
-    setLastUpdatedTime(new Date().toTimeString().split(' ')[0]);
-    isInitialFetchDone.current = true;
-    isInitialLoad.current = false;
-
-    // 5. Fetch Cash Pickup requests
-    const { data: requestsData } = await supabase.from('cash_collection_requests').select('*').order('created_at', { ascending: false });
-    setCashCollectionRequests(requestsData || []);
-
-    // 6. Fetch B2B repayments
-    const { data: paymentsData } = await supabase.from('payments').select('*');
-    const pList = paymentsData || [];
-    setPayments(pList);
-
-    // Fetch Custom tables
-    const { data: pinsData } = await supabase.from('serviceable_pincodes').select('*');
-    setServiceablePincodes(pinsData || []);
-
-    // Load coupons from coupons table
-    const { data: couponsData, error: couponsErr } = await supabase.from('coupons').select('*');
-    if (couponsErr) {
-      console.error('Failed to load coupons:', couponsErr.message);
-      setCoupons([]);
-    } else {
-      setCoupons(couponsData || []);
-    }
-
-    const { data: reviewsData } = await supabase.from('reviews').select('*').order('created_at', { ascending: false });
-    setReviews(reviewsData || []);
-
-    // Fetch Admin Settings
+    setDataLoadError(null);
     try {
-      const { data: settingsData } = await supabase.from('admin_settings').select('*');
-      if (settingsData && settingsData.length > 0) {
-        const settingsObj: any = {};
-        settingsData.forEach((s: any) => {
-          settingsObj[s.key] = s.value;
-        });
-        setShopSettings({
-          isOpen: settingsObj.is_open === 'true',
-          deliveryFee: Number(settingsObj.delivery_fee || 50),
-          freeDeliveryAbove: Number(settingsObj.free_delivery_above || 999),
-          minimumB2COrder: Number(settingsObj.minimum_b2c_order || 200),
-          minimumB2BOrder: Number(settingsObj.minimum_b2b_order || 1000),
-          whatsappNotificationsEnabled: settingsObj.whatsapp_notifications_enabled === 'true',
-          adminWhatsappNumber: settingsObj.admin_whatsapp_number || '917977630912'
-        });
-      }
-    } catch {
-      // Fallback defaults preserved if table is uninitialized
-    }
+      // 1. Fetch authoritative Users, Customer Breakdown Counts & Latest Rate via Admin API (no-store, service role)
+      let uList: UserProfile[] = [];
+      let serverCounts: any = null;
 
-    // Update active user states in case limit/ledger details changed
-    if (selectedB2BUserForLedger) {
-      const freshUser = uList.find((u: UserProfile) => u.id === selectedB2BUserForLedger.id);
-      if (freshUser) setSelectedB2BUserForLedger(freshUser);
-    }
-    if (selectedB2BUserForPayment) {
-      const freshUser = uList.find((u: UserProfile) => u.id === selectedB2BUserForPayment.id);
-      if (freshUser) setSelectedB2BUserForPayment(freshUser);
-    }
-
-    // Calculate detailed stats and analytics
-    const now = new Date();
-    const todayStr = now.toISOString().split('T')[0];
-    
-    const oneWeekAgo = new Date();
-    oneWeekAgo.setDate(now.getDate() - 7);
-    
-    const oneMonthAgo = new Date();
-    oneMonthAgo.setMonth(now.getMonth() - 1);
-
-    let todaySales = 0;
-    let weeklySales = 0;
-    let monthlySales = 0;
-    let totalSales = 0;
-    let b2bRevenue = 0;
-    let b2cRevenue = 0;
-    let activeOrders = 0;
-    let todayOrdersCount = 0;
-    let pendingOrdersCount = 0;
-
-    oList.forEach((order: Order) => {
-      const orderDateStr = order.created_at?.split('T')[0];
-      const orderDate = new Date(order.created_at);
-
-      if (orderDateStr === todayStr) {
-        todayOrdersCount++;
+      try {
+        const overviewRes = await fetch('/api/admin/overview-metrics', { cache: 'no-store' });
+        const overviewJson = await overviewRes.json().catch(() => null);
+        if (overviewRes.ok && overviewJson?.success && Array.isArray(overviewJson.users)) {
+          uList = overviewJson.users;
+          serverCounts = overviewJson.counts || null;
+          if (overviewJson.latestPublishedRate?.current_rate) {
+            setLatestPaperRate(Number(overviewJson.latestPublishedRate.current_rate));
+          }
+        } else {
+          // Fallback to client Supabase query if API unavailable, checking errors explicitly
+          const { data: usersData, error: usersErr } = await supabase
+            .from('users')
+            .select('*')
+            .order('created_at', { ascending: false });
+          if (usersErr) {
+            setDataLoadError(`Unable to load customers: ${usersErr.message}`);
+          } else {
+            uList = usersData || [];
+          }
+        }
+      } catch (uFetchErr: any) {
+        setDataLoadError(`Failed to fetch customer directory: ${uFetchErr?.message || 'Network error'}`);
       }
 
-      const statusLower = (order.status || '').toLowerCase();
-      if (statusLower === 'pending' || statusLower === 'new') {
-        pendingOrdersCount++;
+      setUsers(uList);
+
+      // 2. Fetch Products
+      const { data: productsData } = await supabase.from('products').select('*');
+      const parsedProducts = (productsData || []).map((prod: any) => {
+        let parsedVariants = [];
+        try {
+          parsedVariants = prod.variants
+            ? (typeof prod.variants === 'string' ? JSON.parse(prod.variants) : prod.variants)
+            : [];
+        } catch {
+          parsedVariants = [];
+        }
+
+        return {
+          ...prod,
+          variants: parsedVariants,
+          stock_status: prod.stock_status || 'Available'
+        };
+      });
+      setProducts(parsedProducts);
+
+      // 3. Fetch Categories
+      const { data: catData } = await supabase.from('categories').select('*');
+      const rawCategories = catData || [];
+      setCategories(
+        rawCategories
+          .filter((c: any) => {
+            if (!c) return false;
+            const val = typeof c === 'string' ? c : (c.name || c.id || '');
+            return typeof val === 'string' && !val.startsWith('COUPON_');
+          })
+          .map((c: any) => (typeof c === 'string' ? c : (c.name || c.id || '')))
+      );
+
+      // 4. Fetch Orders
+      const { data: ordersData } = await supabase.from('orders').select('*').order('created_at', { ascending: false });
+      const oList = ordersData || [];
+      currentOrdersRef.current = oList;
+      setOrders(oList);
+      setLastUpdatedTime(new Date().toTimeString().split(' ')[0]);
+      isInitialFetchDone.current = true;
+      isInitialLoad.current = false;
+
+      // 5. Fetch Cash Pickup requests
+      const { data: requestsData } = await supabase.from('cash_collection_requests').select('*').order('created_at', { ascending: false });
+      setCashCollectionRequests(requestsData || []);
+
+      // 6. Fetch B2B repayments
+      const { data: paymentsData } = await supabase.from('payments').select('*');
+      const pList = paymentsData || [];
+      setPayments(pList);
+
+      // Fetch Custom tables
+      const { data: pinsData } = await supabase.from('serviceable_pincodes').select('*');
+      setServiceablePincodes(pinsData || []);
+
+      // Load coupons from coupons table
+      const { data: couponsData, error: couponsErr } = await supabase.from('coupons').select('*');
+      if (couponsErr) {
+        console.error('Failed to load coupons:', couponsErr.message);
+        setCoupons([]);
+      } else {
+        setCoupons(couponsData || []);
       }
 
-      if (order.status !== 'Cancelled') {
-        // Sales totals
-        totalSales += order.total;
+      const { data: reviewsData } = await supabase.from('reviews').select('*').order('created_at', { ascending: false });
+      setReviews(reviewsData || []);
+
+      // Fetch Admin Settings
+      try {
+        const { data: settingsData } = await supabase.from('admin_settings').select('*');
+        if (settingsData && settingsData.length > 0) {
+          const settingsObj: any = {};
+          settingsData.forEach((s: any) => {
+            settingsObj[s.key] = s.value;
+          });
+          setShopSettings({
+            isOpen: settingsObj.is_open === 'true',
+            deliveryFee: Number(settingsObj.delivery_fee || 50),
+            freeDeliveryAbove: Number(settingsObj.free_delivery_above || 999),
+            minimumB2COrder: Number(settingsObj.minimum_b2c_order || 200),
+            minimumB2BOrder: Number(settingsObj.minimum_b2b_order || 1000),
+            whatsappNotificationsEnabled: settingsObj.whatsapp_notifications_enabled === 'true',
+            adminWhatsappNumber: settingsObj.admin_whatsapp_number || '917977630912'
+          });
+        }
+      } catch {
+        // Fallback defaults preserved if table is uninitialized
+      }
+
+      // Update active user states in case limit/ledger details changed
+      if (selectedB2BUserForLedger) {
+        const freshUser = uList.find((u: UserProfile) => u.id === selectedB2BUserForLedger.id);
+        if (freshUser) setSelectedB2BUserForLedger(freshUser);
+      }
+      if (selectedB2BUserForPayment) {
+        const freshUser = uList.find((u: UserProfile) => u.id === selectedB2BUserForPayment.id);
+        if (freshUser) setSelectedB2BUserForPayment(freshUser);
+      }
+
+      // Calculate detailed stats and analytics
+      const now = new Date();
+      const todayStr = now.toISOString().split('T')[0];
+
+      const oneWeekAgo = new Date();
+      oneWeekAgo.setDate(now.getDate() - 7);
+
+      const oneMonthAgo = new Date();
+      oneMonthAgo.setMonth(now.getMonth() - 1);
+
+      let todaySales = 0;
+      let weeklySales = 0;
+      let monthlySales = 0;
+      let totalSales = 0;
+      let b2bRevenue = 0;
+      let b2cRevenue = 0;
+      let activeOrders = 0;
+      let todayOrdersCount = 0;
+      let pendingOrdersCount = 0;
+
+      oList.forEach((order: Order) => {
+        const orderDateStr = order.created_at?.split('T')[0];
+        const orderDate = new Date(order.created_at);
 
         if (orderDateStr === todayStr) {
-          todaySales += order.total;
-        }
-        if (orderDate >= oneWeekAgo) {
-          weeklySales += order.total;
-        }
-        if (orderDate >= oneMonthAgo) {
-          monthlySales += order.total;
+          todayOrdersCount++;
         }
 
-        // B2B vs B2C split
-        const customer = uList.find((u: UserProfile) => u.id === order.user_id);
-        if (customer?.user_type === 'b2b') {
-          b2bRevenue += order.total;
-        } else {
-          b2cRevenue += order.total;
+        const statusLower = (order.status || '').toLowerCase();
+        if (statusLower === 'pending' || statusLower === 'new') {
+          pendingOrdersCount++;
         }
 
-        // Active orders
-        if (order.status !== 'Delivered') {
-          activeOrders++;
+        if (order.status !== 'Cancelled') {
+          totalSales += order.total;
+
+          if (orderDateStr === todayStr) {
+            todaySales += order.total;
+          }
+          if (orderDate >= oneWeekAgo) {
+            weeklySales += order.total;
+          }
+          if (orderDate >= oneMonthAgo) {
+            monthlySales += order.total;
+          }
+
+          const customer = uList.find((u: UserProfile) => u.id === order.user_id || u.id === (order as any).customer_id);
+          if (customer?.user_type === 'b2b') {
+            b2bRevenue += order.total;
+          } else {
+            b2cRevenue += order.total;
+          }
+
+          if (order.status !== 'Delivered') {
+            activeOrders++;
+          }
         }
-      }
-    });
+      });
 
-    const pendingB2B = uList.filter((u: UserProfile) => u.user_type === 'b2b' && u.status === 'pending').length;
-    const totalCustomers = uList.filter((u: UserProfile) => u.user_type !== 'admin').length;
-    const pendingPayments = pList.filter((p: any) => p.status === 'pending' || p.status === 'Pending Verification').length;
-    const totalProductsCount = productsData?.length || 0;
+      const b2cUsersList = uList.filter((u: UserProfile) => u.user_type === 'b2c');
+      const b2bUsersList = uList.filter((u: UserProfile) => u.user_type === 'b2b');
+      const approvedB2B = serverCounts?.approvedB2B ?? b2bUsersList.filter((u: UserProfile) => u.status === 'active' || u.status === 'approved').length;
+      const pendingB2B = serverCounts?.pendingB2B ?? b2bUsersList.filter((u: UserProfile) => u.status === 'pending').length;
+      const totalB2B = serverCounts?.totalB2B ?? b2bUsersList.length;
+      const totalB2C = serverCounts?.totalB2C ?? b2cUsersList.length;
+      const totalCustomers = serverCounts?.totalRegisteredCustomers ?? (totalB2C + totalB2B);
+      const deliveryPartnersCount = serverCounts?.deliveryPartners ?? uList.filter((u: UserProfile) => u.user_type === 'delivery_partner').length;
+      const pendingPayments = pList.filter((p: any) => p.status === 'pending' || p.status === 'Pending Verification').length;
+      const totalProductsCount = productsData?.length || 0;
 
-    setStats({
-      todaySales,
-      weeklySales,
-      monthlySales,
-      totalSales,
-      b2bRevenue,
-      b2cRevenue,
-      totalOrders: oList.length,
-      activeOrders,
-      pendingB2B,
-      totalCustomers,
-      pendingPayments,
-      todayOrdersCount,
-      totalProductsCount,
-      pendingOrdersCount
-    });
+      setStats({
+        todaySales,
+        weeklySales,
+        monthlySales,
+        totalSales,
+        b2bRevenue,
+        b2cRevenue,
+        totalOrders: oList.length,
+        activeOrders,
+        pendingB2B,
+        approvedB2B,
+        totalB2B,
+        totalB2C,
+        totalCustomers,
+        deliveryPartnersCount,
+        pendingPayments,
+        todayOrdersCount,
+        totalProductsCount,
+        pendingOrdersCount
+      });
+    } catch (loadErr: any) {
+      console.error('Admin loadData error:', loadErr);
+      setDataLoadError(loadErr?.message || 'Failed to load dashboard metrics. Please refresh.');
+    }
   };
 
   const refreshOrders = async () => {
@@ -736,6 +846,9 @@ export default function AdminDashboard() {
     if (activeTab === 'b2b-onboarding' || activeTab === 'approvals') {
       loadOnboardingData();
     }
+    if (activeTab === 'telegram-assistant' || activeTab === 'b2b-onboarding' || activeTab === 'approvals') {
+      loadTelegramRecoveryData();
+    }
   }, [activeTab]);
 
   const handleLogout = async () => {
@@ -746,37 +859,11 @@ export default function AdminDashboard() {
   // User Actions (B2B/B2C Approvals, Suspensions)
   const handleUpdateUserStatus = async (userId: string, newStatus: string) => {
     const isApproval = newStatus === 'active' || newStatus === 'approved';
-    // If approving a B2B partner, seed empty credit limits and statements
     if (isApproval) {
       const userToApprove = users.find(u => u.id === userId);
       if (userToApprove && userToApprove.user_type === 'b2b') {
-        // Calculate due date (30 days from now)
-        const due = new Date();
-        due.setDate(due.getDate() + 30);
-        const dueStr = due.toISOString().split('T')[0];
-
-        await supabase.from('users').update({ 
-          status: 'active',
-          credit_limit: 50000,
-          credit_used: 0,
-          credit_available: 50000,
-          outstanding_balance: 0,
-          payment_due_date: dueStr,
-          ledger: []
-        }).eq('id', userId);
-
-        try {
-          await supabase.from('notifications').insert({
-            user_id: userId,
-            title: 'B2B Account Approved 🤝',
-            message: 'Your B2B retail partner account has been approved. Credit limit set to ₹50,000.',
-            type: 'b2b_approval'
-          });
-        } catch (nErr) {
-          console.error('Failed to trigger B2B approval notification:', nErr);
-        }
-
-        loadData();
+        // Delegate B2B approval to authoritative server route (₹2,500 initial limit, idempotent alerts, Telegram Bot 2)
+        await handleApproveB2BPartner(userId);
         return;
       }
     }
@@ -821,7 +908,7 @@ export default function AdminDashboard() {
     const amount = payment.amount;
     const newOutstanding = Math.max(0, (u.outstanding_balance || 0) - amount);
     const newUsed = Math.max(0, (u.credit_used || 0) - amount);
-    const newAvailable = (u.credit_limit || 50000) - newOutstanding;
+    const newAvailable = Math.max(0, (u.credit_limit || 2500) - newOutstanding);
 
     const desc = `Online Payment (Approved) - Ref: ${payment.payment_ref}`;
     const ledgerEntry = {
@@ -831,7 +918,7 @@ export default function AdminDashboard() {
       credit: amount,
       balance: newOutstanding
     };
-    const updatedLedger = [...(targetUser.ledger || []), ledgerEntry];
+    const updatedLedger = [...(u.ledger || []), ledgerEntry];
 
     await supabase.from('users').update({
       outstanding_balance: newOutstanding,
@@ -1824,6 +1911,17 @@ export default function AdminDashboard() {
 
           {activeTab === 'dashboard' && (
             <div>
+              {dataLoadError && (
+                <div className="admin-section-card" style={{ border: '1px solid #EF4444', backgroundColor: 'rgba(239, 68, 68, 0.1)', marginBottom: '1rem', padding: '0.85rem 1rem', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                  <span style={{ color: '#FCA5A5', fontSize: '0.85rem', fontWeight: 700 }}>
+                    ⚠️ Customer Data Error: {dataLoadError}
+                  </span>
+                  <button onClick={loadData} className="admin-btn admin-btn-sm admin-btn-danger">
+                    🔄 Retry Load
+                  </button>
+                </div>
+              )}
+
               {/* Summary Cards */}
               <div className="admin-cards-grid">
                 <div className="admin-card">
@@ -1831,7 +1929,7 @@ export default function AdminDashboard() {
                     Today's Sales
                     <div className="admin-card-icon red">₹</div>
                   </div>
-                  <div className="admin-card-value">₹{stats.todaySales}</div>
+                  <div className="admin-card-value">₹{stats.todaySales.toLocaleString('en-IN')}</div>
                   <div className="admin-card-change up">Live today</div>
                 </div>
 
@@ -1840,26 +1938,36 @@ export default function AdminDashboard() {
                     Total Revenue
                     <div className="admin-card-icon gold">₹</div>
                   </div>
-                  <div className="admin-card-value">₹{stats.totalSales}</div>
+                  <div className="admin-card-value">₹{stats.totalSales.toLocaleString('en-IN')}</div>
                   <div className="admin-card-change up">Cumulative</div>
                 </div>
 
-                <div className="admin-card">
+                <div
+                  onClick={() => setActiveTab('customers')}
+                  className="admin-card"
+                  style={{ cursor: 'pointer' }}
+                >
                   <div className="admin-card-header">
-                    Customers
+                    Registered Customers
                     <div className="admin-card-icon blue">👤</div>
                   </div>
-                  <div className="admin-card-value">{stats.totalCustomers}</div>
-                  <div className="admin-card-change up">B2C + B2B</div>
+                  <div className="admin-card-value">{dataLoadError ? '—' : stats.totalCustomers}</div>
+                  <div className="admin-card-change up">
+                    B2C: {stats.totalB2C} • B2B: {stats.totalB2B} (Approved: {stats.approvedB2B})
+                  </div>
                 </div>
 
-                <div className="admin-card">
+                <div
+                  onClick={() => setActiveTab('approvals')}
+                  className="admin-card"
+                  style={{ cursor: 'pointer' }}
+                >
                   <div className="admin-card-header">
                     Pending B2B
                     <div className="admin-card-icon red">💼</div>
                   </div>
-                  <div className="admin-card-value">{stats.pendingB2B}</div>
-                  <div className="admin-card-change down">Needs review</div>
+                  <div className="admin-card-value">{dataLoadError ? '—' : stats.pendingB2B}</div>
+                  <div className="admin-card-change down">Needs review • Approved: {stats.approvedB2B}</div>
                 </div>
 
                 <div 
@@ -1871,7 +1979,10 @@ export default function AdminDashboard() {
                     Daily Chicken Rate
                     <div className="admin-card-icon gold">📈</div>
                   </div>
-                  <div className="admin-card-value">₹140<span style={{ fontSize: '0.8rem', color: '#888' }}>/kg</span></div>
+                  <div className="admin-card-value">
+                    {latestPaperRate !== null ? `₹${latestPaperRate}` : '—'}
+                    <span style={{ fontSize: '0.8rem', color: '#888' }}>/kg</span>
+                  </div>
                   <div className="admin-card-change up">Live Dynamic Pricing</div>
                 </div>
 
@@ -2010,7 +2121,7 @@ export default function AdminDashboard() {
                   </thead>
                   <tbody>
                     {pendingB2bUsers.map(u => (
-                      <tr key={u.id}>
+                      <tr key={u.id} style={highlightedUserId === u.id ? { outline: '2px solid var(--color-gold)', backgroundColor: 'rgba(212, 175, 55, 0.08)' } : undefined}>
                         <td data-label="Business Details">
                           <strong style={{ fontSize: '1.05rem', color: 'var(--color-red)' }}>{u.business_name}</strong>
                           <div style={{ fontSize: '0.8rem', color: '#666', marginTop: '0.15rem' }}>B2B wholesale applicant</div>
@@ -2203,7 +2314,7 @@ export default function AdminDashboard() {
                     <pre style={{ fontSize: '0.75rem', color: '#DDD', whiteSpace: 'pre-wrap', fontFamily: 'inherit' }}>
                       {typeof firstOrderReminders[0]?.reminderMessage === 'string'
                         ? firstOrderReminders[0].reminderMessage
-                        : (firstOrderReminders[0]?.reminderMessage as any)?.plainText || '*MEATCITY WHOLESALE — MORNING DISPATCH REMINDER* ⏰\nApproved ₹50,000 credit limit ready. Order before 10:00 PM for 6:00 AM delivery: https://www.meatcity.in/login?redirect=/'}
+                        : (firstOrderReminders[0]?.reminderMessage as any)?.plainText || '*MEATCITY WHOLESALE — FIRST ORDER REMINDER* 🍗\nYour wholesale partner account is active with initial ₹2,500 credit limit. Explore fresh daily batch cuts: https://www.meatcity.in/login?redirect=/'}
                     </pre>
                   </div>
 
@@ -2406,6 +2517,121 @@ export default function AdminDashboard() {
                       {lastBotTestResult}
                     </span>
                   )}
+                </div>
+
+                {/* Production Environment Diagnostic Strip */}
+                {telegramRecoveryData?.credentials && (
+                  <div style={{ marginTop: '1rem', padding: '0.75rem 1rem', borderRadius: '10px', backgroundColor: '#0E0E0E', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', flexWrap: 'wrap', gap: '0.75rem', fontSize: '0.78rem' }}>
+                    <span style={{ color: telegramRecoveryData.credentials.tokenConfigured ? '#10B981' : '#EF4444', fontWeight: 700 }}>
+                      {telegramRecoveryData.credentials.tokenConfigured ? '✓ Bot Token Configured' : '✕ TELEGRAM_BUSINESS_BOT_TOKEN Missing'}
+                    </span>
+                    <span style={{ color: telegramRecoveryData.credentials.chatIdConfigured ? '#10B981' : '#EF4444', fontWeight: 700 }}>
+                      {telegramRecoveryData.credentials.chatIdConfigured ? '✓ Owner Chat ID Configured' : '✕ TELEGRAM_BUSINESS_CHAT_ID Missing'}
+                    </span>
+                    <span style={{ color: telegramRecoveryData.credentials.webhookSecretConfigured ? '#10B981' : '#9CA3AF', fontWeight: 600 }}>
+                      {telegramRecoveryData.credentials.webhookSecretConfigured ? '✓ Webhook Secret Active' : '• Webhook Secret Optional'}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Telegram Delivery Tracking & Missed Registration Notification Recovery */}
+              <div className="admin-section-card">
+                <div className="admin-section-header" style={{ marginBottom: '1rem' }}>
+                  <div>
+                    <h2 className="admin-section-title">B2B Registration & Approval Alert Delivery Status</h2>
+                    <div style={{ fontSize: '0.78rem', color: '#888', marginTop: '0.2rem' }}>
+                      Track Telegram delivery or manually recover any missed B2B registration/approval notifications without creating duplicate accounts.
+                    </div>
+                  </div>
+                  <button
+                    onClick={loadTelegramRecoveryData}
+                    disabled={telegramRecoveryLoading}
+                    className="admin-btn admin-btn-sm admin-btn-secondary"
+                  >
+                    {telegramRecoveryLoading ? 'Checking...' : '🔄 Refresh Status'}
+                  </button>
+                </div>
+
+                <div className="admin-table-container">
+                  <table className="admin-table">
+                    <thead>
+                      <tr>
+                        <th>Business & Owner</th>
+                        <th>Registered (IST)</th>
+                        <th>Registration Alert</th>
+                        <th>Approval Alert</th>
+                        <th>Recovery Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(telegramRecoveryData?.records || []).slice(0, 12).map((rec: any) => {
+                        const regStatus = rec.registrationNotification?.status || 'missed';
+                        const apprStatus = rec.approvalNotification?.status;
+                        return (
+                          <tr key={rec.id}>
+                            <td data-label="Business & Owner">
+                              <strong>{rec.business_name || rec.hotel_name || 'Wholesale Partner'}</strong>
+                              <div style={{ fontSize: '0.78rem', color: '#888' }}>{rec.full_name} • 📞 {rec.phone || 'N/A'}</div>
+                            </td>
+                            <td data-label="Registered (IST)">{formatIST(rec.created_at)}</td>
+                            <td data-label="Registration Alert">
+                              <span className={`admin-badge ${regStatus === 'sent' ? 'admin-badge-success' : 'admin-badge-danger'}`}>
+                                {regStatus === 'sent' ? 'Delivered' : regStatus === 'failed' ? 'Failed' : 'Missed'}
+                              </span>
+                              {rec.registrationNotification?.error && regStatus !== 'sent' && (
+                                <div style={{ fontSize: '0.7rem', color: '#FCA5A5', marginTop: '0.2rem', maxWidth: '220px', whiteSpace: 'normal' }}>
+                                  {rec.registrationNotification.error}
+                                </div>
+                              )}
+                            </td>
+                            <td data-label="Approval Alert">
+                              {apprStatus ? (
+                                <span className={`admin-badge ${apprStatus === 'sent' ? 'admin-badge-success' : 'admin-badge-danger'}`}>
+                                  {apprStatus === 'sent' ? 'Delivered' : apprStatus === 'failed' ? 'Failed' : 'Missed'}
+                                </span>
+                              ) : (
+                                <span style={{ color: '#666', fontSize: '0.78rem' }}>Pending Review</span>
+                              )}
+                            </td>
+                            <td data-label="Recovery Actions">
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRecoverTelegramNotification(rec.id, 'b2b_registration')}
+                                  disabled={retryingTelegramKey === `b2b_registration:${rec.id}`}
+                                  className="admin-btn admin-btn-sm admin-btn-primary"
+                                >
+                                  {retryingTelegramKey === `b2b_registration:${rec.id}`
+                                    ? 'Sending...'
+                                    : regStatus === 'sent'
+                                    ? 'Resend Reg Alert'
+                                    : 'Recover Reg Alert'}
+                                </button>
+                                {apprStatus && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRecoverTelegramNotification(rec.id, 'b2b_approval')}
+                                    disabled={retryingTelegramKey === `b2b_approval:${rec.id}`}
+                                    className="admin-btn admin-btn-sm admin-btn-gold"
+                                  >
+                                    {retryingTelegramKey === `b2b_approval:${rec.id}` ? 'Sending...' : 'Send Approval Alert'}
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {(!telegramRecoveryData || telegramRecoveryData.records.length === 0) && (
+                        <tr>
+                          <td data-label="Business & Owner" colSpan={5} style={{ textAlign: 'center', padding: '1.5rem', color: '#888' }}>
+                            {telegramRecoveryLoading ? 'Loading Telegram delivery logs...' : 'No B2B registrations recorded yet.'}
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
                 </div>
               </div>
 
@@ -3137,7 +3363,7 @@ Team MeatCity — Turbhe Hub: +91 79776 30912`}
                                 >
                                   🔔 Remind
                                 </button>
-                                {u.status === 'approved' ? (
+                                {(u.status === 'active' || u.status === 'approved') ? (
                                   <button onClick={() => handleUpdateUserStatus(u.id, 'suspended')} className="admin-btn admin-btn-sm admin-btn-secondary">Hold</button>
                                 ) : (
                                   <button onClick={() => handleUpdateUserStatus(u.id, 'approved')} className="admin-btn admin-btn-sm admin-btn-success">Unhold</button>
@@ -3260,7 +3486,7 @@ Team MeatCity — Turbhe Hub: +91 79776 30912`}
                           >
                             🔔 Remind
                           </button>
-                          {u.status === 'approved' ? (
+                          {(u.status === 'active' || u.status === 'approved') ? (
                             <button 
                               onClick={() => handleUpdateUserStatus(u.id, 'suspended')} 
                               className="admin-btn admin-btn-sm admin-btn-secondary"
@@ -3314,13 +3540,13 @@ Team MeatCity — Turbhe Hub: +91 79776 30912`}
                             </td>
                             <td data-label="Email Address">{u.email}</td>
                             <td data-label="Status">
-                              <span className={`admin-badge ${u.status === 'approved' ? 'admin-badge-success' : 'admin-badge-danger'}`}>
-                                {u.status === 'approved' ? 'Active' : 'Blocked'}
+                              <span className={`admin-badge ${(u.status === 'active' || u.status === 'approved') ? 'admin-badge-success' : 'admin-badge-danger'}`}>
+                                {(u.status === 'active' || u.status === 'approved') ? 'Active' : 'Blocked'}
                               </span>
                             </td>
                             <td data-label="Action">
                               <div style={{ display: 'flex', gap: '0.25rem' }}>
-                                {u.status === 'approved' ? (
+                                {(u.status === 'active' || u.status === 'approved') ? (
                                   <button onClick={() => handleUpdateUserStatus(u.id, 'suspended')} className="admin-btn admin-btn-sm admin-btn-danger">Block Account</button>
                                 ) : (
                                   <button onClick={() => handleUpdateUserStatus(u.id, 'approved')} className="admin-btn admin-btn-sm admin-btn-success">Unblock</button>
@@ -3344,8 +3570,8 @@ Team MeatCity — Turbhe Hub: +91 79776 30912`}
                             <p style={{ fontSize: '0.8rem', color: '#888888', marginTop: '0.25rem' }}>📞 {u.phone}</p>
                           </div>
                           <div>
-                            <span className={`admin-badge ${u.status === 'approved' ? 'admin-badge-success' : 'admin-badge-danger'}`}>
-                              {u.status === 'approved' ? 'Active' : 'Blocked'}
+                            <span className={`admin-badge ${(u.status === 'active' || u.status === 'approved') ? 'admin-badge-success' : 'admin-badge-danger'}`}>
+                              {(u.status === 'active' || u.status === 'approved') ? 'Active' : 'Blocked'}
                             </span>
                           </div>
                         </div>
@@ -3353,7 +3579,7 @@ Team MeatCity — Turbhe Hub: +91 79776 30912`}
                           <span>Email: </span><span style={{ color: '#ffffff' }}>{u.email}</span>
                         </div>
                         <div style={{ display: 'flex', gap: '0.5rem', borderTop: '1px solid rgba(255, 255, 255, 0.08)', paddingTop: '0.75rem' }}>
-                          {u.status === 'approved' ? (
+                          {(u.status === 'active' || u.status === 'approved') ? (
                             <button 
                               onClick={() => handleUpdateUserStatus(u.id, 'suspended')} 
                               className="admin-btn admin-btn-sm admin-btn-danger"

@@ -1,17 +1,10 @@
 import { NextResponse } from 'next/server';
 import { approveB2BPartnerAccount } from '@/lib/b2b-onboarding/onboarding-service';
 import { notifyB2BApproval } from '@/lib/telegram/business-assistant';
-import { createClient } from '@supabase/supabase-js';
+import { getServiceSupabaseClient } from '@/lib/supabase/service';
 
 export const dynamic = 'force-dynamic';
-
-function getServiceClient() {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-  return createClient(supabaseUrl, serviceKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-}
+export const fetchCache = 'force-no-store';
 
 export async function POST(request: Request) {
   try {
@@ -24,41 +17,46 @@ export async function POST(request: Request) {
 
     const result = await approveB2BPartnerAccount(userId, 'Admin Panel');
 
-    // If a custom credit limit was supplied, update it
+    // If a custom credit limit was supplied, update it safely (preserving existing outstanding_balance)
     if (creditLimit && typeof creditLimit === 'number' && creditLimit > 0) {
-      const supabase = getServiceClient();
+      const supabase = getServiceSupabaseClient();
+      const outstanding = Number(result.user?.outstanding_balance) || 0;
+      const newAvail = Math.max(0, creditLimit - outstanding);
       await supabase
         .from('users')
         .update({
           credit_limit: creditLimit,
-          credit_available: creditLimit,
+          credit_available: newAvail,
         })
         .eq('id', userId);
       result.user.credit_limit = creditLimit;
-      result.user.credit_available = creditLimit;
+      result.user.credit_available = newAvail;
     }
 
-    // Trigger Telegram Business Assistant notification to Owner
+    // Trigger Telegram Business Assistant notification to Owner (idempotent, tracked, bounded retries)
+    let telegramResult: any = null;
     if (!result.alreadyApproved) {
       try {
-        await notifyB2BApproval({
+        telegramResult = await notifyB2BApproval({
           id: userId,
           business_name: result.user?.business_name,
           full_name: result.user?.full_name,
           phone: result.user?.phone,
           credit_limit: result.user?.credit_limit || creditLimit || 2500,
         });
-      } catch (teleErr) {
+      } catch (teleErr: any) {
         console.warn('[Telegram Business Assistant] Approval alert notice:', teleErr);
+        telegramResult = { success: false, error: teleErr?.message || 'Telegram dispatch exception' };
       }
     }
 
     return NextResponse.json({
+      ...result,
       success: true,
+      telegramResult,
       message: result.alreadyApproved
         ? 'Partner is already approved and active.'
         : 'Partner approved successfully. Credit allocated and notifications queued.',
-      ...result,
     });
   } catch (err: any) {
     console.error('[API /api/admin/b2b/approve] Error:', err);

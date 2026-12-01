@@ -1,16 +1,13 @@
 import { NextResponse } from 'next/server';
 import { generateWhatsAppRateList } from '@/lib/pricing/b2b-pricing-service';
 import { getConsentingB2BPartners, dispatchWhatsAppNotification } from '@/lib/b2b-onboarding/onboarding-service';
-import { createClient } from '@supabase/supabase-js';
+import { getServiceSupabaseClient } from '@/lib/supabase/service';
 
 export const dynamic = 'force-dynamic';
+export const fetchCache = 'force-no-store';
 
 function getServiceClient() {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-  return createClient(supabaseUrl, serviceKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
+  return getServiceSupabaseClient();
 }
 
 export async function GET() {
