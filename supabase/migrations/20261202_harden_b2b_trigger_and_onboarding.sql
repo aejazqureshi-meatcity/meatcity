@@ -44,9 +44,9 @@ BEGIN
 
   RETURN new;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
 
--- 2. Apply B2B onboarding consent columns cleanly (non-destructive)
+-- 2. Apply B2B onboarding consent columns cleanly (non-destructive, defaults false)
 ALTER TABLE public.users
 ADD COLUMN IF NOT EXISTS hotel_name TEXT,
 ADD COLUMN IF NOT EXISTS pincode TEXT,
@@ -56,6 +56,20 @@ ADD COLUMN IF NOT EXISTS whatsapp_credit_consent BOOLEAN DEFAULT false,
 ADD COLUMN IF NOT EXISTS whatsapp_promo_consent BOOLEAN DEFAULT false,
 ADD COLUMN IF NOT EXISTS whatsapp_marketing_consent BOOLEAN DEFAULT false,
 ADD COLUMN IF NOT EXISTS whatsapp_consent_timestamp TIMESTAMPTZ DEFAULT now();
+
+-- Backfill hotel_name, pincode, expected_monthly_volume & explicit consent choices from auth.users.raw_user_meta_data
+-- Strictly preserves existing values and NEVER auto-subscribes anyone to promotional messages.
+UPDATE public.users u
+SET
+  hotel_name = COALESCE(NULLIF(u.hotel_name, ''), NULLIF(au.raw_user_meta_data->>'hotel_name', '')),
+  pincode = COALESCE(NULLIF(u.pincode, ''), NULLIF(au.raw_user_meta_data->>'pincode', '')),
+  expected_monthly_volume = COALESCE(NULLIF(u.expected_monthly_volume, ''), NULLIF(au.raw_user_meta_data->>'expected_monthly_volume', '')),
+  whatsapp_account_consent = COALESCE((au.raw_user_meta_data->>'whatsapp_account_consent')::boolean, u.whatsapp_account_consent, false),
+  whatsapp_credit_consent = COALESCE((au.raw_user_meta_data->>'whatsapp_credit_consent')::boolean, u.whatsapp_credit_consent, false),
+  whatsapp_promo_consent = COALESCE((au.raw_user_meta_data->>'whatsapp_promo_consent')::boolean, u.whatsapp_promo_consent, false),
+  whatsapp_marketing_consent = COALESCE((au.raw_user_meta_data->>'whatsapp_marketing_consent')::boolean, u.whatsapp_marketing_consent, false)
+FROM auth.users au
+WHERE u.id = au.id;
 
 -- 3. Create b2b_onboarding_logs with strict RLS (service_role & admin only)
 CREATE TABLE IF NOT EXISTS public.b2b_onboarding_logs (
