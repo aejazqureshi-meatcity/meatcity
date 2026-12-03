@@ -201,7 +201,7 @@ function LoginForm() {
         
         <div className="grid grid-cols-2 gap-3">
           <Link 
-            href="/register/b2c" 
+            href="/register" 
             className="py-3 bg-surface border border-border text-text-primary text-[11px] font-black uppercase rounded-[12px] active:scale-95 transition-all text-center hover:border-primary/40 shadow-xs"
           >
             Retail (B2C)
