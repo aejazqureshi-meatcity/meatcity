@@ -44,6 +44,44 @@ export default function B2BLeads({
   // Edit lead modal
   const [editingLead, setEditingLead] = useState<SalesLead | null>(null);
 
+  // Owner Verify Lead confirmation modal
+  const [verifyConfirmLead, setVerifyConfirmLead] = useState<SalesLead | null>(null);
+  const [verifyingLead, setVerifyingLead] = useState(false);
+  const [verifyLeadError, setVerifyLeadError] = useState('');
+
+  const handleConfirmVerifyLead = async () => {
+    if (!verifyConfirmLead) return;
+    setVerifyingLead(true);
+    setVerifyLeadError('');
+    try {
+      const res = await fetch('/api/sales/verify-lead', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ leadId: verifyConfirmLead.id }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        setVerifyLeadError(data?.error || 'Failed to verify lead.');
+        setVerifyingLead(false);
+        return;
+      }
+      const verifiedUpdates: Partial<SalesLead> = {
+        is_verified: true,
+        verified_at: data.lead?.verified_at,
+        verified_by: data.lead?.verified_by,
+      };
+      await onUpdateLead(verifyConfirmLead.id, verifiedUpdates);
+      if (activeLead?.id === verifyConfirmLead.id) {
+        setActiveLead({ ...activeLead, ...verifiedUpdates });
+      }
+      setVerifyConfirmLead(null);
+    } catch {
+      setVerifyLeadError('Network error while verifying lead. Please try again.');
+    } finally {
+      setVerifyingLead(false);
+    }
+  };
+
   // Extract unique areas and categories
   const areas = ['All', ...Array.from(new Set(leads.map((l) => l.area).filter(Boolean)))];
   const categories = ['All', ...Array.from(new Set(leads.map((l) => l.category).filter(Boolean)))];
@@ -431,7 +469,23 @@ export default function B2BLeads({
                 Delete Lead
               </button>
 
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                {activeLead.is_verified ? (
+                  <span className="px-3 py-2 bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 rounded-lg font-extrabold text-xs">
+                    ✓ Verified{activeLead.verified_by ? ` by ${activeLead.verified_by}` : ''}
+                  </span>
+                ) : !(activeLead.opt_out || activeLead.status === 'Opted Out') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVerifyLeadError('');
+                      setVerifyConfirmLead(activeLead);
+                    }}
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-extrabold text-xs transition-colors"
+                  >
+                    ✓ Verify Lead
+                  </button>
+                )}
                 {activeLead.opt_out || activeLead.status === 'Opted Out' ? (
                   <button
                     disabled
@@ -618,6 +672,83 @@ export default function B2BLeads({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Owner Verify Lead Confirmation Modal */}
+      {verifyConfirmLead && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-[#141414] border border-white/15 rounded-2xl p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <h3 className="text-sm font-black uppercase tracking-wider text-white">
+                Confirm Lead Verification
+              </h3>
+              <button
+                type="button"
+                onClick={() => setVerifyConfirmLead(null)}
+                className="text-gray-400 hover:text-white text-sm font-bold"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-2.5 text-xs">
+              <div className="bg-white/5 border border-white/10 rounded-lg p-3 space-y-1.5">
+                <p className="text-gray-300">
+                  <strong className="text-white">Business Name:</strong> {verifyConfirmLead.business_name}
+                </p>
+                <p className="text-gray-300">
+                  <strong className="text-white">Branch / Area:</strong> {verifyConfirmLead.area || 'Not specified'}
+                  {verifyConfirmLead.address ? ` (${verifyConfirmLead.address})` : ''}
+                </p>
+                <p className="text-gray-300">
+                  <strong className="text-white">Phone:</strong> {verifyConfirmLead.phone || 'Not provided'}
+                </p>
+                <p className="text-gray-300 break-all">
+                  <strong className="text-white">Source Link:</strong>{' '}
+                  {verifyConfirmLead.source_url ? (
+                    <a
+                      href={verifyConfirmLead.source_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-cyan-400 underline hover:text-cyan-300"
+                    >
+                      {verifyConfirmLead.source_url}
+                    </a>
+                  ) : (
+                    'Not provided'
+                  )}
+                </p>
+              </div>
+              <p className="text-[11px] text-gray-400">
+                Confirming will mark this lead as owner-verified on the server. If the phone number is later changed, verification will be cleared automatically.
+              </p>
+            </div>
+
+            {verifyLeadError && (
+              <div className="bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-bold p-2.5 rounded-lg">
+                {verifyLeadError}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-white/10">
+              <button
+                type="button"
+                onClick={() => setVerifyConfirmLead(null)}
+                disabled={verifyingLead}
+                className="px-4 py-2 bg-white/10 hover:bg-white/20 text-gray-200 rounded-lg text-xs font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmVerifyLead}
+                disabled={verifyingLead}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-black disabled:opacity-60"
+              >
+                {verifyingLead ? 'Verifying...' : 'Confirm & Verify Lead'}
+              </button>
+            </div>
           </div>
         </div>
       )}

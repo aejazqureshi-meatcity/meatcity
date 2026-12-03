@@ -270,11 +270,33 @@ export default function SalesAgentRoot({
   };
 
   const handleUpdateLead = async (id: string, updates: Partial<SalesLead>) => {
+    const existingLead = leads.find((l) => l.id === id);
+    const finalUpdates: Partial<SalesLead> = { ...updates };
+
+    if (updates.phone !== undefined) {
+      const oldPhone = (existingLead?.phone || '').replace(/\D/g, '');
+      const newPhone = (updates.phone || '').replace(/\D/g, '');
+      if (newPhone !== oldPhone) {
+        finalUpdates.is_verified = false;
+        finalUpdates.verified_at = undefined;
+        finalUpdates.verified_by = undefined;
+        if (existingLead?.status === 'Verified') {
+          finalUpdates.status = 'New';
+        }
+      }
+    }
+
+    const dbUpdates: Record<string, any> = { ...finalUpdates };
+    if (finalUpdates.is_verified === false && updates.phone !== undefined) {
+      dbUpdates.verified_at = null;
+      dbUpdates.verified_by = null;
+    }
+
     try {
-      await supabase.from('sales_leads').update(updates).eq('id', id);
+      await supabase.from('sales_leads').update(dbUpdates).eq('id', id);
     } catch (e) {}
 
-    const updated = leads.map((l) => (l.id === id ? { ...l, ...updates } : l));
+    const updated = leads.map((l) => (l.id === id ? { ...l, ...finalUpdates } : l));
     setLeads(updated);
     try {
       localStorage.setItem('meatcity_sales_leads', JSON.stringify(updated));
