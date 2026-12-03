@@ -40,7 +40,7 @@ export async function POST(request: NextRequest) {
     }
 
     const verifiedAt = new Date().toISOString();
-    const verifiedBy = auth.user.email || auth.user.id;
+    const verifiedBy = auth.user.id;
 
     const { data: updated, error: updateError } = await supabase
       .from('sales_leads')
