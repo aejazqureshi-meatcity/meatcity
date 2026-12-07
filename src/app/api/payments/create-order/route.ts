@@ -1,12 +1,13 @@
 import { NextResponse } from 'next/server';
+import { createClient } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: Request) {
   try {
-    const { amount, receipt } = await request.json();
+    const { amount, receipt, deliverySlot } = await request.json();
 
-    if (!amount || amount <= 0) {
+    if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) {
       return NextResponse.json({ error: 'Valid amount is required.' }, { status: 400 });
     }
 
@@ -37,6 +38,21 @@ export async function POST(request: Request) {
       });
     }
 
+    const supabase = createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return NextResponse.json({ error: 'Please sign in to start payment.' }, { status: 401 });
+    const isRepayment = receipt === 'repay_' + user.id;
+    if (!isRepayment) {
+      const { error } = await supabase.rpc('reserve_meatcity_payment_slot', {
+        p_order_id: receipt,
+        p_slot: deliverySlot,
+        p_method: 'Online (Razorpay)',
+      });
+      if (error) {
+        return NextResponse.json({ error: error.code === '22023' ? error.message : 'Unable to reserve a delivery slot. No payment was started.' }, { status: 409 });
+      }
+    }
+
     // Call actual Razorpay orders API using basic auth
     const authString = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
     const response = await fetch('https://api.razorpay.com/v1/orders', {
@@ -48,7 +64,8 @@ export async function POST(request: Request) {
       body: JSON.stringify({
         amount: Math.round(amount * 100), // in paise
         currency: 'INR',
-        receipt: receipt || 'rcpt_' + Math.floor(Math.random() * 1000000)
+        receipt,
+        notes: { meatcity_user: user.id, meatcity_purpose: isRepayment ? 'repayment' : 'checkout' }
       })
     });
 
