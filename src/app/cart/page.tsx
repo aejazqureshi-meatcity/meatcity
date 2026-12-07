@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
+import { availableDeliverySlots, deliverySelectionError, RETAIL_CLOSED } from '@/lib/delivery-policy';
 
 interface Product {
   id: string;
@@ -71,6 +72,23 @@ export default function CartPage() {
   const [freeDeliveryAbove, setFreeDeliveryAbove] = useState<number>(999);
   const [defaultDeliveryFee, setDefaultDeliveryFee] = useState<number>(50);
   const [deliverySlot, setDeliverySlot] = useState<string>('ASAP');
+  const [deliveryClock, setDeliveryClock] = useState<Date | null>(null);
+  const [upiCheckout, setUpiCheckout] = useState<{ id: string; slot: string } | null>(null);
+  const deliveryOptions = deliveryClock && userRole !== 'guest'
+    ? availableDeliverySlots(userRole, deliveryClock) : [];
+  const selectedDeliverySlot = deliveryOptions.some(slot => slot.value === deliverySlot)
+    ? deliverySlot : deliverySlot === 'ASAP' ? deliveryOptions[0]?.value ?? '' : '';
+  const retailClosed = userRole === 'b2c' && deliveryClock !== null && deliveryOptions.length === 0;
+  useEffect(() => {
+    const refresh = () => setDeliveryClock(new Date());
+    refresh();
+    const timer = window.setInterval(refresh, 15_000);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+    };
+  }, []);
   const [adminWhatsapp, setAdminWhatsapp] = useState<string>('917977630912');
   const [whatsappEnabled, setWhatsappEnabled] = useState<boolean>(true);
   const [minB2BOrder, setMinB2BOrder] = useState<number>(1000);
@@ -847,6 +865,21 @@ export default function CartPage() {
       return;
     }
 
+    const { data: freshProfile } = await supabase.from('users').select('*').eq('id', freshUser.id).single();
+    const activeRole =
+      freshProfile?.user_type === 'b2b' && (freshProfile?.status === 'active' || freshProfile?.status === 'approved')
+        ? 'b2b' : 'b2c';
+    const reserved = paymentMethod === 'UPI' ? upiCheckout : null;
+    const slotValue = reserved?.slot ?? selectedDeliverySlot;
+    const slotError = paymentMethod === 'UPI'
+      ? (reserved ? null : 'Start a new UPI checkout. If you already paid, contact support before paying again.')
+      : deliverySelectionError(activeRole, slotValue, new Date());
+    if (slotError) {
+      alert(slotError);
+      setIsProcessingPayment(false);
+      return;
+    }
+
     // Reserve loyalty points atomically if applied
     let currentReservationId = reservationId;
     if (useLoyaltyPoints && pointsToRedeem > 0) {
@@ -876,13 +909,8 @@ export default function CartPage() {
       }
     }
 
-    const { data: freshProfile } = await supabase.from('users').select('*').eq('id', freshUser.id).single();
     const activeAddress = addresses.find(a => a.id === selectedAddressId);
-    const orderId = 'ORD-' + Math.floor(100000 + Math.random() * 900000);
-    const activeRole =
-      freshProfile?.user_type === 'b2b' && (freshProfile?.status === 'active' || freshProfile?.status === 'approved')
-        ? 'b2b'
-        : 'b2c';
+    const orderId = reserved?.id ?? ('ORD-' + Math.floor(100000 + Math.random() * 900000));
 
     const deliveryOtp = String(Math.floor(1000 + Math.random() * 9000));
     const orderPayload = {
@@ -907,7 +935,7 @@ export default function CartPage() {
       payment_status: payStatus,
       payment_ref: upiRef,
       status: 'Pending',
-      delivery_slot: deliverySlot,
+      delivery_slot: slotValue,
       coupon_code: appliedCoupon ? appliedCoupon.code : null,
       coupon_discount: discountAmount,
       points_earned: 0,
@@ -1207,11 +1235,19 @@ export default function CartPage() {
 
       const { data: freshProfile } = await supabase.from('users').select('*').eq('id', freshUser.id).single();
       const activeAddress = addresses.find(a => a.id === selectedAddressId);
-      const orderId = 'ORD-' + Math.floor(100000 + Math.random() * 900000);
+      const orderId = 'ORD-' + crypto.randomUUID().replaceAll('-', '');
       const activeRole =
       freshProfile?.user_type === 'b2b' && (freshProfile?.status === 'active' || freshProfile?.status === 'approved')
         ? 'b2b'
         : 'b2c';
+
+      const slotValue = selectedDeliverySlot;
+      const slotError = deliverySelectionError(activeRole, slotValue, new Date());
+      if (slotError) {
+        alert(slotError);
+        setIsProcessingPayment(false);
+        return;
+      }
 
       // Reserve points atomically if applied
       let currentReservationId = reservationId;
@@ -1259,6 +1295,7 @@ export default function CartPage() {
         total,
         grand_total: total,
         payment_method: 'Online (Razorpay)',
+        delivery_slot: slotValue,
         payment_status: 'Pending Verification',
         status: 'New',
         points_earned: 0,
@@ -1284,7 +1321,7 @@ export default function CartPage() {
       const res = await fetch('/api/payments/create-order', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ amount: total, receipt: orderId })
+        body: JSON.stringify({ amount: total, receipt: orderId, deliverySlot: slotValue })
       });
 
       const orderData = await res.json();
@@ -1350,6 +1387,13 @@ export default function CartPage() {
       return;
     }
 
+    const slotError = deliverySelectionError(userRole, selectedDeliverySlot, new Date());
+    if (slotError) {
+      setDeliveryClock(new Date());
+      alert(slotError);
+      return;
+    }
+
     if (addresses.length === 0) {
       alert('Please add a delivery address first.');
       return;
@@ -1386,7 +1430,28 @@ export default function CartPage() {
     }
 
     if (paymentMethod === 'UPI') {
-      setShowUpiPaymentModal(true);
+      setIsProcessingPayment(true);
+      try {
+        const id = 'ORD-' + crypto.randomUUID().replaceAll('-', '');
+        const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+        const useMock = process.env.NEXT_PUBLIC_USE_MOCK_DB === 'true' ||
+          !url || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || url.includes('your_supabase_project_url_here');
+        if (!useMock) {
+          const { error } = await supabase.rpc('reserve_meatcity_payment_slot', {
+            p_order_id: id, p_slot: selectedDeliverySlot, p_method: 'UPI',
+          });
+          if (error) {
+            alert(error.message);
+            return;
+          }
+        }
+        setUpiCheckout({ id, slot: selectedDeliverySlot });
+        setShowUpiPaymentModal(true);
+      } catch {
+        alert('Could not start UPI checkout. No payment was requested.');
+      } finally {
+        setIsProcessingPayment(false);
+      }
       return;
     }
 
@@ -1946,16 +2011,15 @@ export default function CartPage() {
                 Select Delivery Time Slot
               </label>
               <select
-                value={deliverySlot}
+                value={selectedDeliverySlot}
+                disabled={!deliveryOptions.length}
                 onChange={e => setDeliverySlot(e.target.value)}
                 className="w-full bg-gray-50 dark:bg-[#1E2020] border border-gray-200 dark:border-white/10 rounded-[12px] px-3.5 py-3 text-gray-900 dark:text-white text-xs outline-none focus:border-gold"
               >
-                <option value="ASAP">ASAP (Within 60 Minutes)</option>
-                <option value="10 AM – 12 PM">10 AM – 12 PM</option>
-                <option value="12 PM – 2 PM">12 PM – 2 PM</option>
-                <option value="2 PM – 4 PM">2 PM – 4 PM</option>
-                <option value="4 PM – 6 PM">4 PM – 6 PM</option>
+                {!selectedDeliverySlot && <option value="">{retailClosed ? 'Retail checkout closed' : deliveryOptions.length ? 'Choose a delivery slot' : 'Sign in to see slots'}</option>}
+                {deliveryOptions.map(slot => <option key={slot.value} value={slot.value}>{slot.label}</option>)}
               </select>
+              {retailClosed && <p className="text-xs text-red-700 dark:text-red-300">{RETAIL_CLOSED}</p>}
             </div>
           </div>
 
@@ -2433,7 +2497,7 @@ export default function CartPage() {
             <button 
               onClick={handleCheckout} 
               disabled={
-                isProcessingPayment || 
+                isProcessingPayment || (userRole !== 'guest' && !selectedDeliverySlot) ||
                 (userRole === 'b2b' && minB2BOrder > 0 && subtotal < minB2BOrder) || 
                 (userRole === 'b2c' && minB2COrder > 0 && subtotal < minB2COrder) ||
                 (userRole === 'b2b' && paymentMethod === 'Credit' && isCreditBlocked)
@@ -2441,7 +2505,8 @@ export default function CartPage() {
               className="flex-1 max-w-[260px] py-3.5 bg-primary hover:bg-[#B80000] active:scale-[0.98] disabled:opacity-50 text-white font-black text-xs uppercase tracking-wider rounded-[14px] shadow-lg shadow-primary/20 transition-all text-center"
             >
               {isProcessingPayment 
-                ? 'Processing Securely...' 
+                ? 'Processing Securely...'
+                : retailClosed ? 'Checkout reopens at 9 AM'
                 : userRole === 'guest' 
                   ? 'Login to Checkout' 
                   : userRole === 'b2b' && minB2BOrder > 0 && subtotal < minB2BOrder
