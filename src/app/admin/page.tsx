@@ -543,6 +543,8 @@ export default function AdminDashboard() {
   const [newCategoryName, setNewCategoryName] = useState('');
 
   // Settings Mock State
+  const [retailCodEnabled, setRetailCodEnabled] = useState<boolean | null>(null);
+  const [retailCodSaving, setRetailCodSaving] = useState(false);
   const [shopSettings, setShopSettings] = useState({
     isOpen: true,
     deliveryFee: 50,
@@ -658,7 +660,9 @@ export default function AdminDashboard() {
 
       // Fetch Admin Settings
       try {
-        const { data: settingsData } = await supabase.from('admin_settings').select('*');
+        const { data: settingsData, error: settingsReadError } = await supabase.from('admin_settings').select('*');
+        setRetailCodEnabled(settingsReadError ? null : settingsData?.some((setting: { key: string; value: string }) =>
+          setting.key === 'retail_cod_enabled' && setting.value === 'true') ?? false);
         if (settingsData && settingsData.length > 0) {
           const settingsObj: any = {};
           settingsData.forEach((s: any) => {
@@ -1169,6 +1173,25 @@ export default function AdminDashboard() {
 
     showToast(`COD cash of ₹${amount} settled successfully!`, 'success');
     loadData();
+  };
+
+  const toggleRetailCod = async () => {
+    if (retailCodEnabled === null || retailCodSaving) return;
+    const nextEnabled = !retailCodEnabled;
+    setRetailCodSaving(true);
+    try {
+      const { data, error } = await supabase.rpc('set_meatcity_retail_cod', { p_enabled: nextEnabled });
+      if (error || data !== nextEnabled) {
+        showToast(error?.message || 'Could not confirm the COD setting. Reload and try again.', 'error');
+        return;
+      }
+      setRetailCodEnabled(nextEnabled);
+      showToast('B2C cash on delivery is now ' + (nextEnabled ? 'on.' : 'off.'), 'success');
+    } catch {
+      showToast('Could not confirm the COD setting. Reload and try again.', 'error');
+    } finally {
+      setRetailCodSaving(false);
+    }
   };
 
   const handleSaveSystemSettings = async () => {
@@ -4450,6 +4473,20 @@ Team MeatCity — Turbhe Hub: +91 79776 30912`}
                     className={`admin-btn ${shopSettings.isOpen ? 'admin-btn-success' : 'admin-btn-danger'}`}
                   >
                     {shopSettings.isOpen ? 'STORE OPEN' : 'STORE CLOSED'}
+                  </button>
+                </div>
+
+                <div className="admin-form-group" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', borderBottom: '1px solid #eee', marginTop: '1rem', paddingBottom: '1rem' }}>
+                  <div>
+                    <strong>B2C Cash on Delivery</strong>
+                    <div style={{ fontSize: '0.8rem', color: '#666' }}>Applies immediately to new retail orders. UPI QR and wholesale payments stay available.</div>
+                  </div>
+                  <button type="button" role="switch" aria-label="B2C Cash on Delivery"
+                    aria-checked={retailCodEnabled === true}
+                    onClick={toggleRetailCod}
+                    disabled={retailCodEnabled === null || retailCodSaving}
+                    className={`admin-btn ${retailCodEnabled ? 'admin-btn-success' : 'admin-btn-danger'}`}>
+                    {retailCodSaving ? 'SAVING…' : retailCodEnabled === null ? 'UNAVAILABLE' : retailCodEnabled ? 'ON' : 'OFF'}
                   </button>
                 </div>
 
