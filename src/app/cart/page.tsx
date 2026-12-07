@@ -109,6 +109,7 @@ export default function CartPage() {
   const [claimedFreeRewardCode, setClaimedFreeRewardCode] = useState<string | null>(null);
 
   // Payment State
+  const [retailCodEnabled, setRetailCodEnabled] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<'COD' | 'UPI' | 'Razorpay' | 'Credit' | 'BankTransfer'>('COD');
   const [upiId, setUpiId] = useState('');
   const [upiError, setUpiError] = useState('');
@@ -248,6 +249,7 @@ export default function CartPage() {
       }
 
       // Load Admin Settings
+      let checkoutCodEnabled = false;
       try {
         const { data: settingsData } = await supabase.from('admin_settings').select('*');
         if (settingsData && settingsData.length > 0) {
@@ -255,6 +257,8 @@ export default function CartPage() {
           settingsData.forEach((s: any) => {
             settingsObj[s.key] = s.value;
           });
+          checkoutCodEnabled = settingsObj.retail_cod_enabled === 'true';
+          setRetailCodEnabled(checkoutCodEnabled);
           setAdminWhatsapp(settingsObj.admin_whatsapp_number || '917977630912');
           setWhatsappEnabled(settingsObj.whatsapp_notifications_enabled === 'true');
           if (settingsObj.free_delivery_above !== undefined) {
@@ -318,7 +322,7 @@ export default function CartPage() {
       if (finalRole === 'b2b') {
         setPaymentMethod('Credit');
       } else {
-        setPaymentMethod('COD');
+        setPaymentMethod(checkoutCodEnabled ? 'COD' : 'UPI');
       }
 
       setLoading(false);
@@ -1416,6 +1420,17 @@ export default function CartPage() {
       }
     }
 
+    if (userRole === 'b2c' && paymentMethod !== 'UPI') {
+      const { data: policy, error: policyError } = await supabase.from('admin_settings')
+        .select('value').eq('key', 'retail_cod_enabled').maybeSingle();
+      if (policyError || policy?.value !== 'true') {
+        setRetailCodEnabled(false);
+        setPaymentMethod('UPI');
+        alert('Retail checkout is UPI QR only right now. Please continue again to view the QR.');
+        return;
+      }
+    }
+
     if (userRole === 'b2b' && paymentMethod === 'Credit') {
       if (isCreditLimitExceeded) {
         alert('Credit limit reached. Please clear your outstanding balance or choose another payment method (UPI / Bank Transfer / COD).');
@@ -2146,7 +2161,7 @@ export default function CartPage() {
               ) : (
                 <>
                   {/* Retail COD */}
-                  <div 
+                  {retailCodEnabled && <div
                     onClick={() => setPaymentMethod('COD')}
                     className={`p-3.5 rounded-[12px] flex gap-3 items-start cursor-pointer transition-all border ${
                       paymentMethod === 'COD' 
@@ -2169,7 +2184,7 @@ export default function CartPage() {
                       </div>
                       <p className="text-[10px] text-gray-500 dark:text-gray-400 leading-relaxed mt-1">Pay cash or UPI upon delivery.</p>
                     </div>
-                  </div>
+                  </div>}
 
                   {/* Retail UPI */}
                   <div 
@@ -2192,8 +2207,8 @@ export default function CartPage() {
                     </div>
                   </div>
 
-                  {/* Retail Razorpay */}
-                  <div 
+                  {/* Retail Razorpay, only when configured */}
+                  {retailCodEnabled && !!process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID && <div
                     onClick={() => setPaymentMethod('Razorpay')}
                     className={`p-3.5 rounded-[12px] flex gap-3 items-start cursor-pointer transition-all border ${
                       paymentMethod === 'Razorpay' 
@@ -2211,7 +2226,7 @@ export default function CartPage() {
                       <span className="font-extrabold text-xs text-gray-900 dark:text-white">Credit / Debit Card / NetBanking</span>
                       <p className="text-[10px] text-gray-500 dark:text-gray-400 leading-relaxed mt-1">Secure payment overlay with cards and online banking.</p>
                     </div>
-                  </div>
+                  </div>}
                 </>
               )}
             </div>
