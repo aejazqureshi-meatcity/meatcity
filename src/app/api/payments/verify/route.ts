@@ -56,6 +56,31 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: 'Missing order details.' }, { status: 400 });
       }
 
+      if (!isMock) {
+        const { data: { user } } = await supabase.auth.getUser();
+        if (!user || orderPayload.user_id !== user.id) {
+          return NextResponse.json({ error: 'Sign in with the account that started this checkout.' }, { status: 403 });
+        }
+        if (typeof razorpay_order_id !== 'string' || !/^order_[a-zA-Z0-9]+$/.test(razorpay_order_id)) {
+          return NextResponse.json({ error: 'Invalid payment order reference.' }, { status: 400 });
+        }
+        const authorization = 'Basic ' + Buffer.from(keyId + ':' + keySecret).toString('base64');
+        const received = await fetch('https://api.razorpay.com/v1/orders/' + razorpay_order_id, {
+          headers: { Authorization: authorization }, cache: 'no-store',
+        });
+        if (!received.ok) {
+          return NextResponse.json({ error: 'Could not verify the payment order. Do not pay again; contact MeatCity support.' }, { status: 502 });
+        }
+        const gateway = await received.json();
+        const notes = gateway.notes;
+        const ownerMismatch = notes?.meatcity_user && notes.meatcity_user !== user.id;
+        if (gateway.receipt !== orderPayload.id || gateway.currency !== 'INR' ||
+            gateway.amount !== Math.round(Number(orderPayload.total) * 100) ||
+            ownerMismatch || (notes?.meatcity_purpose && notes.meatcity_purpose !== 'checkout')) {
+          return NextResponse.json({ error: 'Paid order details could not be matched. Do not pay again; contact MeatCity support.' }, { status: 409 });
+        }
+      }
+
       // 1. Minimum order threshold validation
       const subtotal = Number(orderPayload.subtotal || 0);
       const userRole = orderPayload.user_role || orderPayload.role || 'b2c';
